@@ -78,7 +78,7 @@ export async function runVerificationPass({
 
     const isClientNonRetryable = isNonRetryableStatus(initialError);
     const hasNoStatus = !initialError?.status && !initialError?.statusCode;
-    
+
     // canRetry iff 502/503/504 unless err.retryable === false OR reason parse_failed/field_conflict with no status
     let canRetry = false;
     if (initialError.retryable === false) {
@@ -109,7 +109,7 @@ export async function runVerificationPass({
       parsed = safeParse(rawOutput);
       attempts.push({ phase: 'initial', ok: false, reason: sanitizeCode(reason) });
       attempts.push({ phase: 'format_retry', ok: true });
-      
+
       return {
         parsed,
         attempts,
@@ -133,7 +133,7 @@ export async function runVerificationPass({
       const repairPromptMessages = repairMessages(missed);
       const repairRaw = await complete(repairPromptMessages);
       const repairParsed = safeParse(repairRaw);
-      
+
       validateRepair(repairParsed, missed);
 
       // Check for duplicate recovery IDs before merging; throw safe {reason:'duplicate_claim_id'}
