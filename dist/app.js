@@ -278,14 +278,12 @@ document.addEventListener('keydown', event => {
   for (const panel of document.querySelectorAll('dialog[open]')) panel.close();
 });
 
-// Extract memory candidates from the active chat and show them for confirmation.
+// Automatic memory is saved during the chat transaction; this panel manages saved records.
 get('close-candidates').onclick = () => get('candidate-panel').close();
-get('chat-extract').onclick = () => withButton(get('chat-extract'), async () => {
-  if (!chatMessages().length) { showNotice(t('先发送一条消息再提取记忆。')); return; }
-  const result = await fetchResult('memory-candidates', { conversation_id: activeChat, language });
-  renderCandidatePanel(result);
+get('chat-extract').onclick = () => {
+  renderAutomaticMemoryPanel();
   get('candidate-panel').show();
-});
+};
 
 const claimStatusLabel = status => t({
   supported: '有依据', record_based: '记录支持 · 来源身份待核实', refuted: '反驳', unknown: '证据不足 · 待确认',
@@ -862,6 +860,7 @@ document.addEventListener('click', event => {
 });
 
 function render() {
+  if (get('candidate-panel').open) renderAutomaticMemoryPanel();
   renderPlanner();
   renderOpportunities(current);
   renderAlignment(current.alignment);
@@ -930,6 +929,15 @@ function render() {
       }
       if (decision) renderDecision(main, message);
       renderProposal(main, message);
+      const automatic = message.review?.automaticMemory;
+      if (automatic?.status === 'saved' && automatic.records?.length) {
+        const receipt = element('button', t(automatic.records.length === 1 ? '已自动保存1条记忆' : '已自动保存 {n} 条记忆').replace('{n}', automatic.records.length), 'automatic-memory-receipt');
+        receipt.type = 'button';
+        receipt.onclick = () => { renderAutomaticMemoryPanel(); get('candidate-panel').show(); };
+        main.append(receipt);
+      } else if (automatic?.status === 'failed') {
+        main.append(element('p', t('自动记忆未保存；聊天已保存，可手动保留重要内容。'), 'meta-warn'));
+      }
       const evidence = element('div', '', 'evidence-line');
       if (message.review?.fallbackReason) evidence.append(element('span', t(message.review.fallbackReason), 'meta-note'));
       if (message.review?.plain) evidence.append(element('span', t('模型未返回结构化答复，按纯文本展示。'), 'meta-note'));
@@ -975,7 +983,7 @@ function render() {
 
   get('memory-audit').replaceChildren(...(current.memoryDecisions ?? []).map(event => {
     const detail = JSON.parse(event.detail);
-    const row = element('li', '#' + event.record + ' · ' + t(detail.action === 'replace' ? '替换' : '保存记录') +
+    const row = element('li', '#' + event.record + ' · ' + t({ replace: '替换', auto_save: '自动保存记忆', auto_forget: '已移出记忆' }[detail.action] ?? '保存记录') +
       (detail.replaced ? ' #' + detail.replaced : '') + ' · ' + detail.scope);
     row.append(element('small', t('核查候选') + ' · ' + (detail.candidates.map(id => '#' + id).join(', ') || '—') +
       ' · ' + new Date(event.time).toLocaleString(language)));
@@ -2068,33 +2076,33 @@ function renderProposal(parent, message) {
   parent.append(card);
 }
 
-// Model-extracted memory candidates from the chat: each keeps content, kind,
-// scope, confirmation status and the source message. Saving goes through the
-// normal memory form (preferences and rules still get the pre-save review).
-function renderCandidatePanel(result) {
+// Saved automatic notes remain inspectable with their original message and scope.
+function renderAutomaticMemoryPanel() {
   const box = get('candidate-content');
   box.replaceChildren();
-  const candidates = result.candidates ?? [];
-  if (!candidates.length) {
-    box.append(element('p', t('没有提取到记忆候选。'), 'muted'));
-    return;
-  }
-  const kindLabels = { fact: '事实', preference: '偏好', rule: '已确认规则', proposal: '未确认提议' };
-  for (const item of candidates) {
-    const row = element('article', '', 'entry candidate-row');
-    row.append(element('p', item.content));
-    row.append(element('small',
-      t('类型') + ' · ' + t(kindLabels[item.kind]) +
-      ' · ' + t('适用范围') + ' · ' + (item.scope === GLOBAL_SCOPE ? t('全局') : item.scope) +
-      ' · ' + t(item.status === 'pending' ? '待确认' : '已确认') +
-      ' · ' + t('来源消息') + ' · ' + (item.message_id != null ? '#' + item.message_id : t('来源未定'))));
-    row.append(action(t(item.kind === 'proposal' ? '保存为未确认提议' : '确认保存'), () => startMemorySave({
-      kind: item.kind, scope: item.scope, body: item.content,
-      source: item.message_id != null ? t('项目会话') + ' #' + item.message_id : t('会话提取'),
-      message_id: item.message_id,
-    })));
+  const automatic = current.automaticMemory ?? { enabled: true, records: [] };
+  const label = element('label', '', 'automatic-memory-toggle');
+  const toggle = element('input');
+  toggle.type = 'checkbox';
+  toggle.checked = automatic.enabled;
+  toggle.onchange = () => withButton(toggle, () => request('automatic-memory-setting', { enabled: toggle.checked }));
+  label.append(toggle, element('span', t('自动保存值得保留的记忆')));
+  box.append(label, element('p', t('明确的新偏好自动保存；冲突要求和客户提议保留为待确认。项目陈述不等于已核实事实。'), 'muted'));
+  box.append(element('p', t('关闭只停止后续自动保存；移出记忆会停止后续检索，不会删除聊天或已有发送档案。'), 'muted'));
+  const records = automatic.records.filter(record => record.conversation_id === activeChat);
+  const reasons = { direct_preference: '长期偏好', existing_rule: '与已有规则待核对',
+    unverified_statement: '未独立核实的陈述', pending_proposal: '待确认提议' };
+  if (!records.length) box.append(element('p', t('这个对话暂时没有自动记忆。'), 'muted'));
+  for (const record of records) {
+    const row = element('article', '', 'entry automatic-memory-entry');
+    row.append(element('small', t(reasons[record.reason] ?? '未独立核实的陈述') + ' · ' + record.scope + ' · ' + t('来源消息') + ' #' + record.message_id),
+      element('p', record.body));
+    if (record.forgotten) row.append(element('small', t('已移出记忆'), 'muted'));
+    else if (record.superseded) row.append(element('small', t('已被修订'), 'muted'));
+    else row.append(action(t('移出记忆'), () => request('automatic-memory-forget', { id: record.record_id })));
     box.append(row);
   }
+  box.append(action(t('查看所有记忆'), () => { get('candidate-panel').close(); navigateView('memory'); }));
 }
 
 // Prefill the memory form from a chat candidate or proposal and submit it.

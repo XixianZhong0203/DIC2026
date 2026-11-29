@@ -557,7 +557,7 @@ summary { cursor: pointer; font-size: 13.5px; font-weight: 550; color: var(--tex
 
 /* ── Source panel ──────────────────────────────────────────────────────── */
 .source-panel {
-  position: fixed; inset: 0 0 0 auto;
+  position: fixed; inset: 0 0 0 auto; z-index: 1100;
   width: min(440px, 100vw); max-width: 100vw;
   height: 100dvh; max-height: 100dvh;
   margin: 0; padding: 20px 22px;
@@ -941,3 +941,11 @@ button.claim-chip:hover { background: var(--hover); }
 .chat-menu-action.destructive { color: #b42318; }
 .claim-chip-record_based { color: #925b10; border-color: #ecd8b6; background: #fffaf0; }
 .claim-flag-record_based { background: #fff6df; }
+
+/* Automatic memory stays visible without adding a confirmation step to each turn. */
+.automatic-memory-toggle { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.automatic-memory-toggle input { width: 16px; height: 16px; margin: 0; }
+.automatic-memory-entry { margin-top: 12px; }
+.automatic-memory-entry > button { padding: 5px 9px; font-size: 12px; }
+.automatic-memory-receipt { padding: 2px 0; margin-top: 12px; border: 0; background: transparent; color: var(--muted); font-size: 12px; }
+.automatic-memory-receipt:hover { color: var(--text); text-decoration: underline; }

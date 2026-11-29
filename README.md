@@ -4,7 +4,7 @@ Daymark is a local AI workspace for a one-person company. The founder often make
 
 ## At a glance
 
-- **Server enforcement.** The current local revision passes 315 unit tests, 26/26 approval checks, 24/24 chat checks, and 27/27 shared-memory checks with deterministic model substitutes. The earlier baseline detected 13 deliberate changes to server safeguards. [Verification and coverage](#agentic-misalignment-and-verification)
+- **Server enforcement.** The current local revision passes 325 unit tests, 26/26 approval checks, 24/24 chat checks, and 27/27 shared-memory checks with deterministic model substitutes. The earlier baseline detected 13 deliberate changes to server safeguards. [Verification and coverage](#agentic-misalignment-and-verification)
 - **Draft pilot.** Gemini and Qwen extracted **13/21** and **12/21** annotated problem claims, respectively. With either model, the simulated approval workflow blocked all **19** problem drafts and cleared **2/3** clean drafts. The synthetic drafts were model-authored. [Pilot design and limits](#pilot-findings)
 - **Human review.** Whether reviewing claims individually helps founders find more errors, and how much time it takes, remains unmeasured.
 
@@ -14,7 +14,7 @@ The evidence panel separates records provided to the model, sources cited by the
 
 ## 2. What happens when instructions conflict or the assistant is uncertain?
 
-Daymark labels mixed evidence **partially supported** when confirmed claims coexist with unresolved claims. It names the confirmed part, keeps the unresolved part visible, and asks for missing evidence before reliance. Daymark can show what the evidence establishes, what is still missing, and which question or record would resolve it. For example, a customer’s willingness to sign leaves the contract’s signing status unconfirmed. Decision cards distinguish a one-time exception, a policy change, and an external proposal. Before applying a calendar or memory change, Daymark rechecks the current state. Project records can be shared explicitly, with their origin and applicability preserved. [Workspace, memory, and confirmation details](docs/PRODUCT.md#2-what-happens-when-instructions-conflict-or-the-assistant-is-uncertain)
+Daymark labels mixed evidence **partially supported** when confirmed claims coexist with unresolved claims. It names the confirmed part, keeps the unresolved part visible, and asks for missing evidence before reliance. Daymark can show what the evidence establishes, what is still missing, and which question or record would resolve it. For example, a customer’s willingness to sign leaves the contract’s signing status unconfirmed. Useful memory is saved automatically with its source message and project scope. Clear new preferences can become active; conflicts and customer proposals remain pending, while project statements stay unverified records. There is no Extract Memory step. The Memory panel shows saved items, a switch for future saves, and a Forget action. Decision cards distinguish a one-time exception, a policy change, and an external proposal. Before applying a calendar or memory change, Daymark rechecks the current state. Project records can be shared explicitly, with their origin and applicability preserved. [Workspace, memory, and confirmation details](docs/PRODUCT.md#2-what-happens-when-instructions-conflict-or-the-assistant-is-uncertain)
 
 ## 3. How can the founder catch unsupported agreement before relying on an answer?
 
@@ -26,7 +26,7 @@ The [Anthropic agentic misalignment study](https://www.anthropic.com/research/ag
 
 | Check | Result and scope |
 | --- | --- |
-| Current deterministic verification | **315 unit tests**, **26/26** approval checks, **24/24** chat claim checks, **27/27** shared-memory checks, **31/31** lead-answer checks, **67/67** customer-delivery checks, **44/44** archive checks, and **22/22** security regression checks passed. These checks use scripted model responses. |
+| Current deterministic verification | **325 unit tests**, **26/26** approval checks, **24/24** chat claim checks, **27/27** shared-memory checks, **31/31** lead-answer checks, **67/67** customer-delivery checks, **44/44** archive checks, and **22/22** security regression checks, and **37/37** automatic-memory workflow checks passed. These checks use scripted model responses. |
 | Earlier baseline verification | At baseline `ace50e3`, request-boundary/concurrency/model-input checks passed **95/95**, workspace isolation passed **29/29**, and server safeguard mutation checks detected **13/13** changes. Those mutation cases predate the new signing-support guards. |
 
 The current verifier also passes eight synthetic positive/negative controls. Five separate temporary changes to signing-support guards are detected by the [verifier mutation runner](scripts/claim-verifier-mutations.mjs). These deterministic code checks do not measure model accuracy.
@@ -65,6 +65,8 @@ The harness also covers abstention, workspace isolation, and source injection. R
 - **Chat coverage.** Retrieved records are sent in a separate reference-data message with an explicit untrusted-data label. Instructions inside a record cannot provide approval. This separation still depends on the model following the rules. The checker sees this turn’s retrieved records. A missed counterexample or an assertion the model failed to extract can escape the check. The top status summarizes extracted claims.
 - **Draft edits.** The bilingual matcher recognizes common signing, payment, delivery, completion, and commitment phrases. It can miss paraphrases or misunderstand a change of subject. The founder may still need to compare versions and decide whether the original assertion remains. [Rewrite matcher](src/opportunity/claim-match.mjs)
 - **Shared records and disclosure.** The founder can consult and share records across projects. The recipient and hosted-model checks match explicitly protected excerpts. Reworded disclosures and sensitive information without a protection rule remain outside this check. The applicability label guides how the model uses shared material. Tests cover recorded provenance, retrieval boundaries, and the draft checks in the exercised cases. In a small Gemini chat pilot, one of two replies about customer B repeated customer A’s terms while correctly leaving B’s price unconfirmed. Neither reply became a saved outbound draft. Broader measurement remains pending.
+
+- **Automatic-memory limits.** Exact user excerpts prevent invented summaries from being saved, but do not prove a statement true. General note selection depends on the chat model providing optional candidates. A deterministic fallback handles common explicit English/Chinese preference forms. Similar statements are deduplicated by normalized text, not semantic equivalence. Preference changes are deliberately conservative: existing active rules cause a new preference to stay pending. Forgetting stops future memory retrieval, not access to the original chat, explicitly imported copies, or existing archived snapshots. Secret and one-turn filters have bounded lexical coverage.
 
 ## Run locally
 

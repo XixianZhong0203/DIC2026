@@ -14,7 +14,7 @@ For the team’s Gemini integration, set `GEMINI_API_KEY`. For the optional GPT 
 
 With `GEMINI_API_KEY` configured, Gemini 4 Hydrogen (`gemini-4-hydrogen`) appears in the conversation model picker after restarting Daymark. Chat instructions support general questions, writing, translation, and coding outside the project, while keeping project factual claims subject to evidence requirements.
 
-The model selected in the composer handles that conversation’s chat replies. Topic detection, memory extraction and review, lead analysis, claim verification, and evaluations use the configured default model. If both chat and these workflows need on-device inference, configure the default endpoint accordingly.
+The model selected in the composer handles that conversation’s chat replies. Automatic memory can use optional quote candidates in that same response, with deterministic local checks and storage; it makes no extra model call and saved records survive model switches. Topic detection, manual legacy memory extraction and conflict review, lead analysis, claim verification, and evaluations use the configured default model. If both chat and these workflows need on-device inference, configure the default endpoint accordingly.
 
 ## What we measured
 
@@ -26,7 +26,7 @@ The [README draft pilot](../README.md#pilot-findings) reports results for Gemini
 | --- | --- |
 | Chat and reply verification | Chat can include the current input, recent messages, workspace records retrieved for the turn, and relevant decision-card context. The follow-up claim check receives the reply and this turn’s retrieved source material. |
 | Topic and workspace detection | When the workflow calls a model, it sends the new input, workspace names, and short excerpts from recent messages. |
-| Memory extraction and conflict review | Extraction sends recent eligible conversation messages and project context. Conflict classification sends the proposed edit and candidate memory records. |
+| Automatic memory and manual conflict review | Automatic saving reuses the existing chat request and exact current-user excerpts; it makes no extra provider request. The legacy manual extraction endpoint sends recent eligible messages and project context as untrusted reference data. Conflict classification sends the proposed edit and candidate memory records. |
 | Lead analysis and claim verification | Lead analysis can include the question and lead evidence. Claim verification uses the relevant source originals and either the prior lead assessment or the saved outreach draft, including its recipient. |
 
 For a hosted endpoint, these request fields leave the machine. Daymark checks the assembled request for explicitly protected verbatim excerpts before calling a hosted endpoint. A matching excerpt blocks the request. This check depends on the protection rules the founder has added and on exact text matching. Paraphrases and unmarked information may still be sent. The GPT bridge is treated as hosted because it forwards requests. [Model request and workflow code](../server.mjs) · [Outreach verification](../src/opportunity/opportunities.mjs)

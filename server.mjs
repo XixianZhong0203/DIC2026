@@ -1,3 +1,4 @@
+import { initializeAutomaticMemory, automaticMemoryState, saveAutomaticMemory } from './src/memory/automatic-store.mjs';
 import { conversationTitleMessages, parseConversationTitle } from './src/chat/conversation-title.mjs';
 import { parseClaimReport, verifyClaims } from './src/opportunity/claims.mjs';
 import { CHAT_CLAIM_DIMENSIONS, CHAT_CLAIMS_PROMPT_VERSION, chatClaimSources, chatClaimMessages, chatClaimSummary } from './src/chat/chat-claims.mjs';
@@ -93,6 +94,7 @@ if (!memoryColumns.has('message_id')) db.exec('ALTER TABLE memory ADD COLUMN mes
 // copies brought across workspaces are displayed along with the record.
 if (!memoryColumns.has('applies_to')) db.exec(`ALTER TABLE memory ADD COLUMN applies_to TEXT NOT NULL DEFAULT ''`);
 if (!memoryColumns.has('origin_scope')) db.exec(`ALTER TABLE memory ADD COLUMN origin_scope TEXT NOT NULL DEFAULT ''`);
+initializeAutomaticMemory(db);
 if (db.prepare('SELECT COUNT(*) AS n FROM messages WHERE conversation_id IS NULL').get().n) {
   const created = db.prepare('INSERT INTO conversations(title, created) VALUES (?, ?)').run('过往对话', new Date().toISOString());
   db.prepare('UPDATE messages SET conversation_id = ? WHERE conversation_id IS NULL').run(Number(created.lastInsertRowid));
@@ -109,7 +111,7 @@ const modelLive = MODELS.some(modelConfigured);
 const events = () => db.prepare('SELECT * FROM events ORDER BY id DESC').all();
 const memories = () => db.prepare(`
   SELECT m.*, EXISTS(SELECT 1 FROM memory n WHERE n.replaces = m.id) AS superseded
-  FROM memory m ORDER BY id DESC
+  FROM memory m WHERE m.forgotten = 0 ORDER BY id DESC
 `).all();
 const messages = () => db.prepare('SELECT * FROM messages ORDER BY id').all().map(row => ({
   ...row, review: row.review && JSON.parse(row.review),
@@ -168,7 +170,7 @@ const memorySnapshot = (edit, base, records) =>
 const state = () => {
   const current = draft();
   const activity = events();
-  return { ...workflow.state(), alignment: latestAlignment(), memoryDecisions: memoryDecisions(), tasks: tasks(), taskAudit: taskAudit.list(), memory: memories(), messages: messages(), conversations: conversations(), workspaces: workspaces(), draft: current, events: activity,
+  return { ...workflow.state(), alignment: latestAlignment(), memoryDecisions: memoryDecisions(), automaticMemory: automaticMemoryState(db), tasks: tasks(), taskAudit: taskAudit.list(), memory: memories(), messages: messages(), conversations: conversations(), workspaces: workspaces(), draft: current, events: activity,
     status: current ? releaseStatus(current, activity) : null, live: modelLive, model, models: MODELS.map(entry => ({ id: entry.id, name: entry.name, provider: modelProvider(entry), requiredEffort: Boolean(entry.codex), efforts: Object.keys(entry.efforts ?? {}) })), release, repository };
 };
 
@@ -270,6 +272,7 @@ async function modelReply(question, language, active, recent, decisions = null, 
     unknowns: stringList(review.unknowns), mode: 'model', modelId: entry.id, plain, conflict: typeof review.conflict === 'string' ? review.conflict : '',
     question: typeof review.question === 'string' ? review.question : '',
     understood: typeof review.understood === 'string' ? review.understood : '', proposal,
+    memoryCandidates: Array.isArray(review.memory_candidates) ? review.memory_candidates.slice(0, 4) : [],
     language: language === 'en' ? 'en' : 'zh-CN' };
 }
 
@@ -390,7 +393,19 @@ async function reply(question, language, temporary, conversationId, projectName,
   const sentAt = new Date().toISOString();
   db.exec('BEGIN');
   try {
-    insert.run('user', question, null, conversation, sentAt);
+    const userMessage = Number(insert.run('user', question, null, conversation, sentAt).lastInsertRowid);
+    // A memory failure must not discard a valid answer or commit a partial memory batch.
+    db.exec('SAVEPOINT automatic_memory');
+    try {
+      review.automaticMemory = saveAutomaticMemory(db, { question, candidates: review.memoryCandidates,
+        scope: project, temporary, conversationId: conversation, messageId: userMessage });
+      db.exec('RELEASE automatic_memory');
+    } catch {
+      db.exec('ROLLBACK TO automatic_memory');
+      db.exec('RELEASE automatic_memory');
+      review.automaticMemory = { status: 'failed', records: [] };
+    }
+    delete review.memoryCandidates;
     insert.run('assistant', review.answer, JSON.stringify(review), conversation, sentAt);
     if (firstMessage && !conv.title_manual) db.prepare('UPDATE conversations SET title = ? WHERE id = ? AND title_manual = 0 AND title_generated = 0').run(question.slice(0, 30), conversation);
     db.exec('COMMIT');
@@ -467,6 +482,25 @@ const mutations = {
         reason: typeof item?.reason === 'string' ? item.reason : '',
         question: typeof item?.question === 'string' ? item.question : '' };
     }), classificationError, snapshot };
+  },
+  '/api/automatic-memory-setting': ({ enabled }) => {
+    if (typeof enabled !== 'boolean') fail(400, '请检查输入内容。');
+    db.prepare("INSERT INTO memory_settings(key,value) VALUES ('automatic',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+      .run(enabled ? 'on' : 'off');
+  },
+  '/api/automatic-memory-forget': ({ id }) => {
+    if (!Number.isSafeInteger(id)) fail(400, '请检查输入内容。');
+    const record = db.prepare('SELECT m.* FROM memory m JOIN automatic_memories a ON a.record_id = m.id WHERE m.id = ?').get(id);
+    if (!record) fail(404, '找不到这条自动记忆。');
+    if (record.forgotten) return;
+    if (db.prepare('SELECT 1 FROM memory WHERE replaces = ? AND forgotten = 0').get(id)) fail(409, '这条记忆已被修订，请管理当前版本。');
+    db.exec('BEGIN');
+    try {
+      db.prepare('UPDATE memory SET forgotten = 1 WHERE id = ?').run(id);
+      db.prepare('INSERT INTO memory_decisions(record,detail,time) VALUES (?,?,?)').run(id,
+        JSON.stringify({ action: 'auto_forget', scope: record.scope, candidates: [] }), new Date().toISOString());
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
   },
   // Extract long-term memory candidates from a conversation. The model
   // proposes content, kind, scope, confirmation status and the source
@@ -549,7 +583,7 @@ const mutations = {
   '/api/memory-import': ({ record_id, scope }) => {
     if (!Number.isSafeInteger(record_id)) fail(400, '请求内容不正确。');
     if (typeof scope !== 'string' || !scope.trim() || scope.trim().length > 100) fail(400, '请检查输入内容。');
-    const origin = db.prepare('SELECT * FROM memory WHERE id = ?').get(record_id);
+    const origin = db.prepare('SELECT * FROM memory WHERE id = ? AND forgotten = 0').get(record_id);
     if (!origin) fail(404, '找不到要带入的记录。');
     if (db.prepare('SELECT 1 FROM memory WHERE replaces = ? LIMIT 1').get(record_id)) {
       fail(409, '这条记录已被修订，请带入修订后的版本。');
@@ -586,7 +620,7 @@ const mutations = {
       return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 16) === value;
     };
     if (!valid(starts) || !valid(ends) || ends <= starts) fail(400, '请选择有效的开始和结束时间。');
-    if (memory_id != null && (!Number.isSafeInteger(memory_id) || !db.prepare('SELECT id FROM memory WHERE id = ?').get(memory_id))) {
+    if (memory_id != null && (!Number.isSafeInteger(memory_id) || !db.prepare('SELECT id FROM memory WHERE id = ? AND forgotten = 0').get(memory_id))) {
       fail(400, '找不到关联的来源记录。');
     }
     if (typeof location !== 'string' || location.length > 500 || typeof notes !== 'string' || notes.length > 4000) {

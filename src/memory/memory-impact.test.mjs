@@ -113,21 +113,24 @@ test('recordProvenance always carries applies_to and origin only when it differs
 
 test('the memory-extraction prompt is fully English for the English locale', () => {
   const history = [{ id: 3, role: 'user', body: 'Use English for public summaries.' }];
-  const [system] = memoryExtractionMessages({ language: 'en', scope: 'Client A', history });
+  const [system, data] = memoryExtractionMessages({ language: 'en', scope: 'Client A', history });
   assert.ok(system.content.startsWith('You are Daymark\'s memory extractor'));
   assert.ok(!/[\u4e00-\u9fff]/u.test(system.content), 'no Chinese instruction text');
   for (const field of ['candidates', 'content', 'kind', 'scope', 'status', 'message_id']) {
     assert.ok(system.content.includes(field), 'candidate field ' + field);
   }
-  assert.ok(system.content.includes('"Client A"'), 'current scope');
-  assert.ok(system.content.includes('Conversation: ' + JSON.stringify(history)), 'conversation data');
+  assert.equal(JSON.parse(data.content.slice('Conversation: '.length)).scope, 'Client A', 'scope stays in reference data');
+  assert.ok(!system.content.includes(history[0].body), 'transcript is not a system instruction');
+  assert.equal(data.role, 'user');
+  assert.deepEqual(JSON.parse(data.content.slice('Conversation: '.length)).history, history, 'conversation data');
 });
 
 test('the memory-extraction prompt keeps the Chinese instructions for zh-CN', () => {
-  const [system] = memoryExtractionMessages({ language: 'zh-CN', scope: '客户 A', history: [] });
+  const [system, data] = memoryExtractionMessages({ language: 'zh-CN', scope: '客户 A', history: [] });
   assert.ok(system.content.startsWith('你是 Daymark 的记忆提取器'));
-  assert.ok(system.content.includes('"客户 A"'));
-  assert.ok(system.content.includes('对话：[]'));
+  assert.equal(JSON.parse(data.content.slice('对话：'.length)).scope, '客户 A');
+  assert.equal(data.role, 'user');
+  assert.deepEqual(JSON.parse(data.content.slice('对话：'.length)).history, []);
 });
 
 test('the memory-conflict prompt has complete English and Chinese variants', () => {
