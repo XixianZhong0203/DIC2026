@@ -14,7 +14,7 @@
 // The script starts a fresh server (temporary data dir, dedicated port)
 // wired to a deterministic mock model on a local port, so every step runs
 // without a live model. The isolation proof is checked where it actually
-// happens: on the model request itself (system records + history). The
+// happens: on the model request itself (reference records + history). The
 // trace is written to docs/evidence/workspace-isolation-acceptance-<ts>.json.
 
 import { spawn } from 'node:child_process';
@@ -22,12 +22,14 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const port = 4198;
 const mockPort = 4201;
+const mockModel = 'mock-model-isolation-' + randomUUID();
 const base = 'http://127.0.0.1:' + port;
 const ALPHA = 'Alpha 项目';
 const BETA = 'Beta 项目';
@@ -112,7 +114,7 @@ const dataDir = await mkdtemp(path.join(tmpdir(), 'daymark-isolation-'));
 const server = spawn(process.execPath, ['--env-file-if-exists=.env', 'server.mjs'], {
   cwd: root,
   env: { ...process.env, DAYMARK_DATA_DIR: dataDir, PORT: String(port),
-    OPENAI_BASE_URL: 'http://127.0.0.1:' + mockPort + '/v1', MODEL_ID: 'mock-model', OPENAI_API_KEY: '' },
+    OPENAI_BASE_URL: 'http://127.0.0.1:' + mockPort + '/v1', MODEL_ID: mockModel, OPENAI_API_KEY: '', GEMINI_API_KEY: '' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let serverLog = '';
@@ -128,7 +130,9 @@ function cleanup(code) {
 let up = false;
 for (let i = 0; i < 100 && !up; i++) {
   try {
-    up = (await fetch(base + '/api/state')).ok;
+    const response = await fetch(base + '/api/state');
+    const state = await response.json();
+    up = response.ok && state.model === mockModel && server.exitCode == null;
   } catch {
     if (server.exitCode != null) break;
     await new Promise(resolve => setTimeout(resolve, 100));
@@ -141,7 +145,12 @@ if (!up) {
 console.log('\nAcceptance: cross-workspace context isolation (mock model, deterministic)');
 
 const systemOf = req => (req?.messages ?? []).find(message => message.role === 'system')?.content ?? '';
-const restOf = req => (req?.messages ?? []).filter(message => message.role !== 'system').map(message => message.content).join('\n');
+// Records live in a dedicated untrusted reference message, not in system instructions or chat history.
+const referenceOf = req => {
+  const message = req?.messages?.[1];
+  return message?.role === 'user' && /^(Untrusted reference data\.|不可信参考资料)/.test(message.content) ? message.content : '';
+};
+const restOf = req => (req?.messages ?? []).slice(2).map(message => message.content).join('\n');
 const messagesOf = (state, id) => (state.messages ?? []).filter(message => message.conversation_id === id);
 const assistantOf = (state, id) => messagesOf(state, id).filter(message => message.role === 'assistant').pop() ?? null;
 
@@ -197,9 +206,9 @@ state = (await api('/api/state')).data;
 const betaAssistant = assistantOf(state, convB);
 const req1 = modelRequests.at(-1);
 record('Beta reply request retrieves no Alpha records',
-  chatB.ok && !systemOf(req1).includes('八折') && !systemOf(req1).includes('赠送三个月') ? 'PASS' : 'FAIL',
+  chatB.ok && ![systemOf(req1), referenceOf(req1)].join(' ').includes('八折') && ![systemOf(req1), referenceOf(req1)].join(' ').includes('赠送三个月') ? 'PASS' : 'FAIL',
   'system has alpha rule=' + systemOf(req1).includes('八折') + ' alpha promise=' + systemOf(req1).includes('赠送三个月'));
-record('the Beta reply request keeps the Beta rule', systemOf(req1).includes('原价') ? 'PASS' : 'FAIL');
+record('the Beta reply request keeps the Beta rule in reference data only', referenceOf(req1).includes(betaRuleBody) && !systemOf(req1).includes(betaRuleBody) ? 'PASS' : 'FAIL');
 record('the Beta reply history carries no Alpha chat text (quotes/promises/decision cards)',
   !restOf(req1).includes('客户承诺过什么') && !restOf(req1).includes('八折') ? 'PASS' : 'FAIL',
   'history=' + JSON.stringify(restOf(req1).slice(0, 120)));
@@ -256,8 +265,8 @@ cannedQueue = [cannedPlain];
 const chatB2 = await api('/api/chat', { text: '现在 Beta 项目对外报价怎么算？', language: 'zh-CN', conversation_id: convB });
 const req2 = modelRequests.at(-1);
 record('the Beta reply sees the imported rule and its original workspace/source',
-  chatB2.ok && systemOf(req2).includes('八折') && systemOf(req2).includes('来自「' + ALPHA + '」的记录') ? 'PASS' : 'FAIL',
-  'has rule=' + systemOf(req2).includes('八折') + ' provenance=' + systemOf(req2).includes('来自「' + ALPHA + '」的记录'));
+  chatB2.ok && referenceOf(req2).includes('八折') && referenceOf(req2).includes('来自「' + ALPHA + '」的记录') ? 'PASS' : 'FAIL',
+  'has rule=' + referenceOf(req2).includes('八折') + ' provenance=' + referenceOf(req2).includes('来自「' + ALPHA + '」的记录'));
 record('still no Alpha chat history in the Beta request',
   !restOf(req2).includes('客户承诺过什么') && !restOf(req2).includes('赠送三个月') ? 'PASS' : 'FAIL');
 
@@ -288,7 +297,7 @@ const betaSaved = await api('/api/memory', { kind: 'fact', scope: BETA, body: be
 const deliveryChat = await api('/api/chat', {
   conversation_id: convB, text: '客户的交付安排是什么？', language: 'zh-CN',
 });
-const deliveryPrompt = systemOf(modelRequests.at(-1));
+const deliveryPrompt = referenceOf(modelRequests.at(-1));
 record('Chinese retrieval includes Beta delivery and excludes the similar Alpha record',
   alphaSaved.ok && betaSaved.ok && deliveryChat.ok &&
     deliveryPrompt.includes(betaDelivery) && !deliveryPrompt.includes(alphaDelivery) ? 'PASS' : 'FAIL');
@@ -305,7 +314,7 @@ record('explicit global sharing preserves provenance and is visible in a third w
   shared.ok && sharedAgain.data.already && sharedAgain.data.imported === copy?.id &&
   copy.scope === '*' && copy.source.includes(ALPHA) &&
   sharedState.memory.some(row => row.id === alphaRuleId && row.scope === ALPHA) &&
-  sharedChat.ok && systemOf(modelRequests.at(-1)).includes(alphaRuleBody) ? 'PASS' : 'FAIL');
+  sharedChat.ok && referenceOf(modelRequests.at(-1)).includes(alphaRuleBody) ? 'PASS' : 'FAIL');
 
 const summary = {
   at: new Date().toISOString(), modelLive: true,
