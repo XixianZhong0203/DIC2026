@@ -4,12 +4,22 @@ import { planAutomaticMemory, AUTOMATIC_MEMORY_POLICY_VERSION } from './automati
 export function initializeAutomaticMemory(db) {
   const columns = db.prepare('PRAGMA table_info(memory)').all();
   if (!columns.some(column => column.name === 'forgotten')) db.exec('ALTER TABLE memory ADD COLUMN forgotten INTEGER NOT NULL DEFAULT 0');
+  if (!columns.some(column => column.name === 'provenance_root')) db.exec('ALTER TABLE memory ADD COLUMN provenance_root INTEGER');
   db.exec(`CREATE TABLE IF NOT EXISTS memory_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS automatic_memories (
       id INTEGER PRIMARY KEY, record_id INTEGER NOT NULL, conversation_id INTEGER NOT NULL,
       message_id INTEGER NOT NULL, reason TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE, created TEXT NOT NULL
     );`);
+  // Preserve origin across revisions; a new label cannot turn a self-report into independent evidence.
+  db.exec('UPDATE memory SET provenance_root = id WHERE provenance_root IS NULL AND id IN (SELECT record_id FROM automatic_memories)');
+  let changed;
+  do {
+    changed = db.prepare(`UPDATE memory SET provenance_root = (SELECT old.provenance_root FROM memory old WHERE old.id = memory.replaces)
+      WHERE provenance_root IS NULL AND replaces IS NOT NULL
+      AND EXISTS(SELECT 1 FROM memory old WHERE old.id = memory.replaces AND old.provenance_root IS NOT NULL)`).run().changes;
+  } while (changed);
 }
+
 export function automaticMemoryEnabled(db) {
   return db.prepare("SELECT value FROM memory_settings WHERE key = 'automatic'").get()?.value !== 'off';
 }
@@ -38,6 +48,7 @@ export function saveAutomaticMemory(db, { question, candidates, scope, temporary
     const result = db.prepare('INSERT INTO memory(kind,scope,body,source,message_id,applies_to,origin_scope) VALUES (?,?,?,?,?,?,?)')
       .run(record.kind, record.scope, record.body, source, messageId, record.scope, scope);
     const recordId = Number(result.lastInsertRowid);
+    db.prepare('UPDATE memory SET provenance_root = ? WHERE id = ?').run(recordId, recordId);
     const time = new Date().toISOString();
     db.prepare('INSERT INTO automatic_memories(record_id,conversation_id,message_id,reason,fingerprint,created) VALUES (?,?,?,?,?,?)')
       .run(recordId, conversationId, messageId, record.reason, fingerprint, time);

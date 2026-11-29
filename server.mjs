@@ -1,3 +1,4 @@
+import { applyMemoryEvidencePolicy } from './src/chat/memory-evidence.mjs';
 import { initializeAutomaticMemory, automaticMemoryState, saveAutomaticMemory } from './src/memory/automatic-store.mjs';
 import { conversationTitleMessages, parseConversationTitle } from './src/chat/conversation-title.mjs';
 import { parseClaimReport, verifyClaims } from './src/opportunity/claims.mjs';
@@ -110,12 +111,25 @@ const model = defaultEntry.id;
 const modelLive = MODELS.some(modelConfigured);
 const events = () => db.prepare('SELECT * FROM events ORDER BY id DESC').all();
 const memories = () => db.prepare(`
-  SELECT m.*, EXISTS(SELECT 1 FROM memory n WHERE n.replaces = m.id) AS superseded
+  SELECT m.*, EXISTS(SELECT 1 FROM memory n WHERE n.replaces = m.id) AS superseded,
+    (SELECT a.record_id FROM automatic_memories a WHERE a.record_id = COALESCE(m.provenance_root, m.id)) AS automatic_origin,
+    CASE WHEN m.provenance_root IN (SELECT record_id FROM automatic_memories)
+      OR m.id IN (SELECT record_id FROM automatic_memories)
+      OR m.source LIKE '%Automatically saved user statement%'
+      THEN 'user_report' ELSE NULL END AS evidence_status
   FROM memory m WHERE m.forgotten = 0 ORDER BY id DESC
 `).all();
-const messages = () => db.prepare('SELECT * FROM messages ORDER BY id').all().map(row => ({
-  ...row, review: row.review && JSON.parse(row.review),
-}));
+const messages = () => {
+  const records = memories();
+  return db.prepare('SELECT * FROM messages ORDER BY id').all().map(row => {
+    let review = row.review && JSON.parse(row.review);
+    if (review?.claimCheck) {
+      const check = applyMemoryEvidencePolicy(review.claimCheck, records, { language: review.language ?? 'en', answer: row.body, contextRecordIds: (review.trace?.retrieved ?? []).map(r => r.id) });
+      review = { ...review, claimCheck: { ...check, summary: chatClaimSummary(check.claims, check.error) } };
+    }
+    return { ...row, review };
+  });
+};
 function backfillOrphanMessages() {
   if (!db.prepare('SELECT id FROM messages WHERE conversation_id IS NULL LIMIT 1').get()) return;
   let row = db.prepare("SELECT id FROM conversations WHERE title = '过往对话'").get();
@@ -126,9 +140,17 @@ const conversations = () => {
   backfillOrphanMessages();
   return db.prepare('SELECT * FROM conversations ORDER BY id').all();
 };
-const conversationHistory = id => db.prepare('SELECT * FROM messages WHERE conversation_id = ? ORDER BY id').all(id).map(row => ({
-  ...row, review: row.review && JSON.parse(row.review),
-}));
+const conversationHistory = id => {
+  const records = memories();
+  return db.prepare('SELECT * FROM messages WHERE conversation_id = ? ORDER BY id').all(id).map(row => {
+    let review = row.review && JSON.parse(row.review);
+    if (review?.claimCheck) {
+      const check = applyMemoryEvidencePolicy(review.claimCheck, records, { language: review.language ?? 'en', answer: row.body, contextRecordIds: (review.trace?.retrieved ?? []).map(r => r.id) });
+      review = { ...review, claimCheck: { ...check, summary: chatClaimSummary(check.claims, check.error) } };
+    }
+    return { ...row, review };
+  });
+};
 const draft = () => db.prepare('SELECT * FROM drafts ORDER BY rowid DESC LIMIT 1').get() ?? null;
 const log = (type, version, id = null) =>
   db.prepare('INSERT INTO events(type,version,draft,time) VALUES (?,?,?,?)').run(type, version, id, new Date().toISOString());
@@ -231,7 +253,10 @@ async function modelReply(question, language, active, recent, decisions = null, 
   const history = recent.filter((message, index) => !(message.review?.temporary ||
     (message.role === 'user' && recent[index + 1]?.review?.temporary)))
     .slice(-14)
-    .map(({ role, body }) => ({ role, content: body }));
+    .map(({ role, body, review }) => ({ role, content: role === 'assistant' &&
+      (review?.claimCheck?.freshness?.staleClaims || review?.claimCheck?.freshness?.independentEvidenceClaims)
+      ? (language === 'zh-CN' ? '历史答复：相关依据已变更或仅为未核实陈述，不能作为当前事实确认。\n'
+        : 'Historical answer: evidence changed or relied only on unverified reports; this is not current factual confirmation.\n') + body : body }));
   const current = draft();
   const messages = chatReplyMessages({
     language,
@@ -290,7 +315,8 @@ async function chatClaimCheck(review, retrieved, language) {
       claims.filter(claim => CHAT_CLAIM_DIMENSIONS.includes(claim.dimension)),
       chatClaimSources(retrieved),
       { body: review.answer, identity: 'workspace' });
-    return { prompt: CHAT_CLAIMS_PROMPT_VERSION, model: checkEntry.id, at, summary: chatClaimSummary(verified, null), claims: verified };
+    const check = applyMemoryEvidencePolicy({ claims: verified }, retrieved, { language, answer: review.answer, contextRecordIds: retrieved.map(r => r.id) });
+    return { prompt: CHAT_CLAIMS_PROMPT_VERSION, model: checkEntry.id, at, ...check, summary: chatClaimSummary(check.claims, null) };
   } catch (error) {
     return { prompt: CHAT_CLAIMS_PROMPT_VERSION, model: checkEntry.id, at,
       error: error?.status ? error.message : (error?.reason ?? 'unknown'),
@@ -565,6 +591,7 @@ const mutations = {
     try {
       const result = db.prepare('INSERT INTO memory(kind,scope,body,source,replaces,message_id,applies_to,origin_scope) VALUES (?,?,?,?,?,?,?,?)')
         .run(kind, edit.scope, edit.body, origin, old?.id ?? null, messageId ?? null, appliesTo, originScope);
+      if (old?.provenance_root) db.prepare('UPDATE memory SET provenance_root = ? WHERE id = ?').run(old.provenance_root, Number(result.lastInsertRowid));
       if (needsReview) db.prepare('INSERT INTO memory_decisions(record,detail,time) VALUES (?,?,?)')
         .run(result.lastInsertRowid, JSON.stringify({ action: old ? 'replace' : 'keep', replaced: old?.id ?? null,
           scope: edit.scope, candidates: candidates.map(record => record.id) }), new Date().toISOString());
@@ -596,6 +623,7 @@ const mutations = {
     if (existing) return { ...state(), imported: existing.id, already: true };
     const result = db.prepare('INSERT INTO memory(kind, scope, body, source, applies_to, origin_scope) VALUES (?,?,?,?,?,?)')
       .run(origin.kind, target, origin.body, provenance, effectiveAppliesTo(origin), origin.origin_scope || origin.scope);
+    if (origin.provenance_root) db.prepare('UPDATE memory SET provenance_root = ? WHERE id = ?').run(origin.provenance_root, Number(result.lastInsertRowid));
     return { ...state(), imported: Number(result.lastInsertRowid), already: false };
   },
   // Decision card confirmation (/api/decision) is built by createDecisionRoute below: a selection is

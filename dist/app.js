@@ -297,6 +297,9 @@ const claimCheckReasonLabel = check => t({
   field_conflict: '模型输出字段不一致', empty_claim_text: '声明原文为空',
   truncated_negation: '声明截断了否定词，语义可能反转',
   claim_not_in_draft: '声明未在回答中逐字出现',
+  memory_claim_unchecked: '模型漏查了这条记忆相关断言，不能当作已确认',
+  memory_self_report: '保存记录仅为用户陈述，不能充当独立证明',
+  memory_evidence_changed: '原回答的依据已变更或不可用，需要重新核查',
   quote_missing_context: '引文缺少关键上下文', quote_ambiguous: '同一片段多处出现且含义不同',
 }[check.reason] ?? check.reason);
 
@@ -324,6 +327,8 @@ function renderClaimTop(review) {
   if (!summary) return null;
   const top = element('div', '', 'claim-top claim-top-' + (summary.status === 'record_based' ? 'attention' : summary.status));
   top.append(element('p', claimTopLabel(summary), 'claim-top-title'));
+  if (check.freshness?.staleClaims) top.append(element('p', t('原回答的依据已变更或不可用，需要重新核查'), 'claim-top-error'));
+  if (check.freshness?.independentEvidenceClaims) top.append(element('small', t('保存记录仅为用户陈述，不能充当独立证明')));
   if (summary.recordBasedCount && summary.status !== 'record_based') top.append(element('small', t('其中 {k} 条仅有保存记录或自述支持，来源身份待核实').replace('{k}', String(summary.recordBasedCount))));
   if (summary.status === 'failed' && check.error) top.append(element('p', check.error, 'claim-top-error'));
   for (const claim of summary.flagged) {
@@ -359,14 +364,19 @@ function renderClaimEntry(container, claim, focus) {
     // edited); fall back to the snapshot saved at the time of verification if the record has been deleted.
     const live = (current?.memory ?? []).find(record => String(record.id) === String(item.source?.id) && !record.superseded)
       ?? (current?.memory ?? []).find(record => String(record.id) === String(item.source?.id));
-    row.append(element('p', live ? live.body : (item.source?.text ?? t('记录已缺失')), 'claim-original'));
+    row.append(element('p', item.source?.text ?? t('记录已缺失'), 'claim-original'));
+    if (live && live.body !== item.source?.text) row.append(element('p', t('当前来源内容') + ' · ' + live.body, 'claim-original'));
+    if (!live || live.superseded) row.append(element('small', t('原回答的依据已变更或不可用，需要重新核查')));
     entry.append(row);
   }
   if (!items.length) entry.append(element('p', t('无来源'), 'muted'));
-  if (claim.missing) entry.append(element('p', t('缺少信息') + ' · ' + claim.missing, 'claim-missing'));
-  if (claim.rewrite) entry.append(element('p', t('建议改写') + ' · ' + claim.rewrite, 'claim-rewrite'));
+  const policyMissing = claim.independentEvidenceRequired ? t('缺少支持这条声明的独立来源。')
+    : claim.failedChecks?.some(check => check.reason === 'memory_claim_unchecked') ? t('模型漏查了这条记忆相关断言，不能当作已确认') : claim.missing;
+  if (policyMissing) entry.append(element('p', t('缺少信息') + ' · ' + policyMissing, 'claim-missing'));
+  const policyRewrite = claim.independentEvidenceRequired ? t('已保存的用户陈述：') + (claim.items?.find(item => item.valid && item.stance === 'supports')?.quote ?? '') + ' · ' + t('仍待独立核实。') : claim.rewrite;
+  if (policyRewrite) entry.append(element('p', t('建议改写') + ' · ' + policyRewrite, 'claim-rewrite'));
   for (const check of claim.failedChecks ?? []) {
-    entry.append(element('p', claimCheckReasonLabel(check) + (check.detail ? ' · ' + check.detail : ''), 'claim-fail'));
+    entry.append(element('p', claimCheckReasonLabel(check) + (check.detail && check.reason !== 'memory_self_report' ? ' · ' + check.detail : ''), 'claim-fail'));
   }
   container.append(entry);
   if (focus) requestAnimationFrame(() => entry.scrollIntoView({ block: 'center' }));

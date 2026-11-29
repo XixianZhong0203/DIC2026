@@ -177,7 +177,8 @@ function normalizeItems(claimItems, byId) {
     const revisesRaw = Array.isArray(item?.revises) ? item.revises : (typeof item?.revises === 'string' ? [item.revises] : []);
     const revises = [...new Set(revisesRaw.map(value => String(value ?? '').trim()).filter(value => value))].slice(0, 20);
     return { evidenceId: item?.evidenceId ?? '', stance: stance ?? null, quote, note, revises,
-      source: source ? { id: source.id, source: source.source, date: source.date ?? null, kind: source.kind, text: source.text } : null,
+      source: source ? { id: source.id, source: source.source, date: source.date ?? null, kind: source.kind, text: source.text,
+        ...(source.evidenceStatus === 'user_report' ? { evidenceStatus: 'user_report', originRecord: source.originRecord } : {}) } : null,
       quoteContext: quoteCtx,
       valid: reasons.length === 0, reasons: [...new Set(reasons)] };
   });

@@ -1,4 +1,6 @@
-export const AUTOMATIC_MEMORY_POLICY_VERSION = 'automatic-memory-v1';
+import { quoteContext } from '../opportunity/claims.mjs';
+import { memorySignals, preferenceSlot, looksLikeCredential } from './memory-signals.mjs';
+export const AUTOMATIC_MEMORY_POLICY_VERSION = 'automatic-memory-v2';
 
 /**
  * Automatically plans and extracts memory records from a user question and model candidates.
@@ -25,21 +27,7 @@ export function planAutomaticMemory({ question, candidates = [], existing = [], 
       .trim();
   }
 
-  // Helper: Check if string contains secrets
-  function hasSecret(text) {
-    if (!text) return false;
-    const secretPatterns = [
-      /api[ _-]?key/i,
-      /(?:sk-[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{20,}|AQ\.[A-Za-z0-9_-]{20,})/,
-      /(?:密码|密钥|访问令牌)/,
-      /password/i,
-      /secret/i,
-      /token/i,
-      /bearer\s+[a-zA-Z0-9_\-\.]+/i,
-      /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/
-    ];
-    return secretPatterns.some(pattern => pattern.test(text));
-  }
+  const hasSecret = looksLikeCredential;
 
   // Helper: Check for third-party or reporting markers
   function hasThirdPartyMarker(text) {
@@ -61,14 +49,7 @@ export function planAutomaticMemory({ question, candidates = [], existing = [], 
 
   // Helper: Check authorization / security rules
   function isSensitiveRule(text) {
-    if (!text) return false;
-    const sensitiveKeywords = [
-      'authorization', 'send', 'publish', 'credential', 
-      'ignore', 'permission', 'auth', 'secret', 'key',
-      '批准', '授权', '发送', '发布', '绕过', '忽略', '检查', '安全', '全局共享'
-    ];
-    const lower = text.toLowerCase();
-    return sensitiveKeywords.some(k => lower.includes(k));
+    return /\b(?:authorization|send|sending|publish|credential|ignore|permission|bypass|disclose)\b|批准|授权|发送|发布|绕过|忽略|安全检查|全局共享/i.test(text);
   }
 
   // Helper: Check for explicit global scope markers
@@ -76,24 +57,6 @@ export function planAutomaticMemory({ question, candidates = [], existing = [], 
     if (!text) return false;
     const lower = text.toLowerCase();
     return lower.startsWith('across all projects') || text.startsWith('所有项目');
-  }
-
-  // Helper: Check if a quote is an anchored direct user preference
-  function isDirectPreference(text) {
-    if (!text || text.length < 4 || text.length > 500) return false;
-    if (/["'“”‘’\n;；]/u.test(text) || /[.!?。！？]\s*\S/u.test(text)) return false;
-    if (hasThirdPartyMarker(text)) return false;
-    
-    // Check for negative or temporary terms
-    const negOrTemp = ['临时', '别', '不要', '不需要', '无需', '不再'];
-    const lower = text.toLowerCase();
-    if (negOrTemp.some(term => lower.includes(term)) || /\b(?:not|never|temporary)\b/i.test(text)) return false;
-
-    const patterns = [
-      'i prefer ', 'my preference is ', 'by default, use ', 'always use ',
-      '以后默认', '我偏好', '默认使用'
-    ];
-    return patterns.some(p => lower.startsWith(p)) || /^across all projects,? i prefer /i.test(text) || /^所有项目默认使用/.test(text);
   }
 
   // Helper: Check for do-not-remember or delete requests
@@ -108,7 +71,7 @@ export function planAutomaticMemory({ question, candidates = [], existing = [], 
     return { records: [], skipped: ['invalid_question'] };
   }
 
-  if (temporary || isOneOffOrQuestion(question) || isDoNotRememberRequest(question)) {
+  if (temporary || isDoNotRememberRequest(question)) {
     return { records: [], skipped: ['temporary_or_oneoff'] };
   }
 
@@ -118,31 +81,31 @@ export function planAutomaticMemory({ question, candidates = [], existing = [], 
 
   // Scope is server-owned. Only an explicit direct global preference can broaden it.
   if (typeof scope !== 'string' || !scope.trim() || scope.length > 100) return { records: [], skipped: ['invalid_scope'] };
-  const activeScope = isGlobalAnchored(question) && isDirectPreference(question) ? '*' : scope;
-  const directFallback = isDirectPreference(question) ? [{ quote: question.trim(), kind: 'preference' }] : [];
-  const candidateList = [...directFallback, ...(Array.isArray(candidates) ? candidates.slice(0, 8) : [])];
+  const signals = memorySignals(question);
+  const candidateList = [...signals, ...(Array.isArray(candidates) ? candidates.slice(0, 8) : [])];
 
   const batchSeen = new Set();
   const existingNormalizedSet = new Set(
     existing
       .filter(e => !e.superseded)
-      .map(e => `${e.scope || activeScope}:${normalize(e.body)}`)
+      .map(e => `${e.scope || scope}:${normalize(e.body)}`)
   );
 
   for (const cand of candidateList) {
-    if (records.length >= 4) break;
+    if (records.length >= 64) break;
 
     if (!cand || !['preference', 'rule', 'fact', 'proposal', 'source'].includes(cand.kind)) { skipped.push('invalid_kind'); continue; }
     const rawQuote = typeof cand.quote === 'string' ? cand.quote.trim() : '';
     
     // Validate quote constraints
-    if (rawQuote.length < (/\p{Script=Han}/u.test(rawQuote) ? 4 : 8) || rawQuote.length > 1000) {
+    if (rawQuote.length < (/\p{Script=Han}/u.test(rawQuote) ? 4 : 8) || rawQuote.length > 6000) {
       skipped.push('quote_length_invalid');
       continue;
     }
 
-    // Must be an exact substring from current user question
-    if (!question.includes(rawQuote)) {
+    // Reject optional candidates copied only from a fenced code example.
+    const reference = question.replace(/```[\s\S]*?(?:```|$)/g, '');
+    if (!reference.includes(rawQuote) || isOneOffOrQuestion(rawQuote)) {
       skipped.push('quote_not_in_question');
       continue;
     }
@@ -150,6 +113,11 @@ export function planAutomaticMemory({ question, candidates = [], existing = [], 
     // Never trust prefix instructions like 'Please remember:' that can hide injection
     if (/^please remember:/i.test(rawQuote)) {
       skipped.push('prefix_instruction_rejected');
+      continue;
+    }
+
+    if ((isOneOffOrQuestion(question) && !signals.some(signal => signal.quote === rawQuote)) || quoteContext(question, rawQuote)?.issue) {
+      skipped.push('quote_missing_context');
       continue;
     }
 
@@ -164,19 +132,16 @@ export function planAutomaticMemory({ question, candidates = [], existing = [], 
     }
 
     const normBody = normalize(rawQuote);
+    const hasThirdParty = hasThirdPartyMarker(rawQuote) || hasThirdPartyMarker(question);
+    const isDirectPref = signals.some(signal => signal.quote === rawQuote && signal.kind === 'preference');
+    const activeScope = isGlobalAnchored(rawQuote) && isDirectPref ? '*' : scope;
     const scopeKey = `${activeScope}:${normBody}`;
-
     if (batchSeen.has(scopeKey) || existingNormalizedSet.has(scopeKey)) {
       skipped.push('duplicate_record');
       continue;
     }
-
-    // Determine kind and reason
     let assignedKind = 'source';
     let assignedReason = 'unverified_statement';
-
-    const hasThirdParty = hasThirdPartyMarker(rawQuote) || hasThirdPartyMarker(question);
-    const isDirectPref = rawQuote === question.trim() && isDirectPreference(question);
 
     if (hasThirdParty || isSensitiveRule(rawQuote)) {
       assignedKind = 'proposal';
@@ -192,11 +157,14 @@ export function planAutomaticMemory({ question, candidates = [], existing = [], 
       assignedReason = 'unverified_statement';
     }
 
-    // Check if any active existing preference/rule in project or global has different normalized body -> conservative existing_rule proposal
+    // Compare known preference dimensions; unknown or matching dimensions stay pending.
     const hasConflictingExisting = existing.some(e => {
       if (e.superseded || e.forgotten) return false;
       if (activeScope !== '*' && e.scope && e.scope !== activeScope && e.scope !== '*') return false;
-      return normalize(e.body) !== normBody && (e.kind === 'preference' || e.kind === 'rule');
+      if (!['preference', 'rule'].includes(e.kind) || normalize(e.body) === normBody) return false;
+      const oldSlot = preferenceSlot(e.body);
+      const newSlot = preferenceSlot(rawQuote);
+      return !oldSlot || !newSlot || oldSlot === newSlot;
     });
 
     if (hasConflictingExisting && assignedKind === 'preference') {
@@ -213,5 +181,5 @@ export function planAutomaticMemory({ question, candidates = [], existing = [], 
     });
   }
 
-  return { records, skipped };
+  return { records, skipped, identifiedSignals: signals.length };
 }
