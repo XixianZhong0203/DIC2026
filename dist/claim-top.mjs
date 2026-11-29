@@ -15,6 +15,10 @@
 // none No verifiable claims extracted in this turn
 export function claimTopTitle(summary, t) {
   if (!summary || typeof summary.status !== 'string') return t('核查失败');
+  if (summary.status === 'record_based') {
+    return t('已核查 {n} 条；其中 {k} 条仅有保存记录或自述支持，来源身份待核实；仅覆盖已抽取声明')
+      .replace('{n}', String(summary.total ?? 0)).replace('{k}', String(summary.recordBasedCount ?? 0));
+  }
   if (summary.status === 'verified') {
     return t('已抽取并核查 {n} 条关键断言，均有依据；覆盖范围仅限已抽取的关键断言')
       .replace('{n}', String(summary.total ?? 0));

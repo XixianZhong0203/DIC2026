@@ -26,7 +26,7 @@ function harness() {
     t: key => key, element, action,
     request: async () => {},
     fetchResult: async () => ({}),
-    language: () => 'en',
+    language: () => 'zh-CN',
     openSources: () => {}, copyText: () => {}, fillComposer: () => {},
     jumpToCalendar: () => {},
     jumpToTask: id => calls.jumpToTask.push(id),

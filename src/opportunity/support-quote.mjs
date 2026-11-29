@@ -25,7 +25,7 @@ export function supportQuoteIssue(claimText, item) {
     return null;
   }
 
-  // 2. Detect English signed/executed contract/agreement and Chinese 已签约 / 合同已签署
+  // 2. Detect completed signing actions in English and Chinese.
   const hasEnglishSigning = /\b(signed|executed|concluded|finalized)\b/i.test(clause);
   const hasChineseSigning = /(?:已经?|正式|成功).{0,24}(?:签署|签约|签订)|(?:签署|签约|签订).{0,3}(?:了|完成|完毕)/.test(clause);
   const hasPositiveSigningAction = hasEnglishSigning || hasChineseSigning;

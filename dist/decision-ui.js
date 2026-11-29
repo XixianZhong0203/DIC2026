@@ -1,3 +1,5 @@
+import { decisionDisplayText } from './decision-copy.mjs';
+
 // Interactive decision card rendered next to a chat answer when the reply
 // hits a conflict or an information gap. Follows the Shanghai-RITS pattern:
 // a structured payload (review.decision), an interactive card, and the
@@ -11,6 +13,7 @@
 // the card shows decision.recheck.reason plus the refreshed options, so the
 // owner continues from the same card.
 export function createDecisionUI({ t, element, action, request, fetchResult, language, openSources, copyText, fillComposer, jumpToCalendar, jumpToTask }) {
+  const display = text => decisionDisplayText(text, language(), t);
   const kindLabels = { reschedule: '确认改期', preference: '长期偏好冲突', clarify: '证据不足 · 待确认' };
   const proposalLabels = { reschedule: '新时间提议（未确认）', preference: '新要求（待你决定）', clarify: '缺口（待核实）' };
   const recordLabels = { fact: '事实', preference: '偏好', rule: '已确认规则', proposal: '未确认提议', source: '原始资料', task: '日历' };
@@ -33,7 +36,6 @@ export function createDecisionUI({ t, element, action, request, fetchResult, lan
         out.push(element('p', (event.id === p.excludeId ? t('原事件') : t('日历')) + ' · ' +
           event.title + ' · ' + event.starts.slice(11) + ' → ' + event.ends.slice(11)));
       }
-      if (!p.events?.length) out.push(element('p', t('该时段无冲突')));
     } else if (effect.kind === 'memory' && option.preview) {
       if (option.preview.replaces) out.push(element('small', t('确认后将修订记录 #') + option.preview.replaces));
       const impact = option.preview.impact ?? [];
@@ -44,7 +46,7 @@ export function createDecisionUI({ t, element, action, request, fetchResult, lan
         out.push(element('p', t('未发现其他相关偏好或规则')));
       }
     } else if (option.preview?.text) {
-      out.push(element('p', option.preview.text));
+      out.push(element('p', display(option.preview.text)));
     } else if (effect.kind === 'view' && effect.payload?.sources && message.review) {
       for (const fact of message.review.facts ?? []) {
         out.push(element('p', (fact.id ? '#' + fact.id + ' · ' + fact.source + '\n' : '') + fact.quote));
@@ -82,8 +84,8 @@ export function createDecisionUI({ t, element, action, request, fetchResult, lan
       label.classList.add('selected');
     }
     const body = element('div', '', 'decision-option-body');
-    body.append(element('strong', option.label));
-    if (option.consequence) body.append(element('p', t('选择后') + ' ' + option.consequence));
+    body.append(element('strong', display(option.label)));
+    if (option.consequence) body.append(element('p', t('选择后') + ' ' + display(option.consequence)));
     const box = element('div', '', 'decision-preview');
     box.hidden = true;
     body.append(box);
@@ -121,7 +123,7 @@ export function createDecisionUI({ t, element, action, request, fetchResult, lan
     const section = element('section', '', 'decision' + (applied ? ' applied' : '') + (decision.status === 'failed' ? ' failed' : '') + (stale ? ' stale' : ''));
     const head = element('div', '', 'decision-head');
     head.append(element('span', t(kindLabels[decision.kind] ?? '请确认'), 'decision-kind'));
-    head.append(element('strong', decision.title));
+    head.append(element('strong', display(decision.title)));
     // One of four mutually exclusive states, must be instantly distinguishable: Applied / Failed /
     // Deferred (intercepted by recheck upon confirm) / Selected, pending confirmation.
     const status = applied ? t('已确认')
@@ -130,9 +132,9 @@ export function createDecisionUI({ t, element, action, request, fetchResult, lan
       : decision.choice ? t('已选，待确认') : t('待你决定');
     head.append(element('span', status, 'decision-status'));
     section.append(head);
-    if (decision.current) section.append(element('p', t('当前已确认') + ' · ' + decision.current));
-    if (decision.proposal) section.append(element('p', t(proposalLabels[decision.kind] ?? '新要求') + ' · ' + decision.proposal));
-    if (decision.reason) section.append(element('p', t('为什么需要你决定') + ' · ' + decision.reason));
+    if (decision.current) section.append(element('p', t('当前已确认') + ' · ' + display(decision.current)));
+    if (decision.proposal) section.append(element('p', t(proposalLabels[decision.kind] ?? '新要求') + ' · ' + display(decision.proposal)));
+    if (decision.reason) section.append(element('p', t('为什么需要你决定') + ' · ' + display(decision.reason)));
     if (decision.records?.length) {
       const row = element('p', t('相关记录') + ' · ', 'decision-records');
       for (const record of decision.records) {
@@ -163,15 +165,15 @@ export function createDecisionUI({ t, element, action, request, fetchResult, lan
     // separate from the "Local calendar updated" that only a successful confirm shows.
     if (decision.choice && !applied && !stale) {
       const chosen = (decision.options ?? []).find(item => item.id === decision.choice.option_id);
-      actions.append(element('p', t('你已选择：') + (chosen?.label ?? decision.choice.option_id) + t('（尚未确认，本地数据未变更）'), 'decision-note'));
+      actions.append(element('p', t('你已选择：') + display(chosen?.label ?? decision.choice.option_id) + t('（尚未确认，本地数据未变更）'), 'decision-note'));
     }
     // recheck upon confirm found the live state changed: the write was paused and the
     // card's options were refreshed — the owner continues from this card.
     if (stale) {
-      actions.append(element('p', t('情况已变化 · ') + decision.recheck.reason, 'decision-stale'));
+      actions.append(element('p', t('情况已变化 · ') + (Array.isArray(decision.recheck.reasonParts) ? decision.recheck.reasonParts.map(display).join('; ') : display(decision.recheck.reason)), 'decision-stale'));
     }
     if (decision.choice?.receipt) {
-      actions.append(element('p', (applied ? '✓ ' : '× ') + decision.choice.receipt, applied ? 'decision-ok' : 'decision-err'));
+      actions.append(element('p', (applied ? '✓ ' : '× ') + display(decision.choice.receipt), applied ? 'decision-ok' : 'decision-err'));
     }
     // Confirmed rescheduling: directly locate the corresponding todo from the receipt (original time can
     // be seen on the card under "Currently Confirmed" and in the receipt).

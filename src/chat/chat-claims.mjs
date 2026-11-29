@@ -1,5 +1,4 @@
-// Key assertion check for chat answers (window 3: highlight key assertions lacking grounds beside the chat
-// answer).
+// Key assertion check for chat answers.
 //
 // After each chat answer, compare the key statements in the answer that affect decisions (customer intent
 // / signing / quotation / delivery) item by item with "the records actually retrieved in this round",
@@ -16,13 +15,13 @@
 //
 // Source identity criteria for chat checks (identity='workspace', handled in resolveClaim): Workspace
 // records serve as the evidence base for this round's answer, and any valid supporting citation counts as
-// "grounded"; lead/draft flows are still judged according to the user-entered source identity (customer /
-// founder / unconfirmed).
+// a record-based match. The summary derives identity from validated supporting items and
+// distinguishes founder statements and unconfirmed workspace records. Lead/draft gates keep their policies.
 //
 // Prompt version (stable identifier for archiving and tracing):
 export const CHAT_CLAIMS_PROMPT_VERSION = 'chat-claims-v1';
 
-// Answer top status (window 2): Generated from the backend check results, allowing users to distinguish
+// Answer top status: Generated from the backend check results, allowing users to distinguish
 // the overall conclusion of the current check at a glance above the answer body. States are determined in
 // order of severity (first hit wins):
 // failed Check failed (check request/parsing threw an error, error logs the reason, claims is empty);
@@ -36,30 +35,148 @@ export const CHAT_CLAIMS_PROMPT_VERSION = 'chat-claims-v1';
 // flagged Lists all unpassed (non-supported) claims, sorted by severity (refuted < conflict < insufficient
 // evidence < incomplete verification), allowing the top section to directly list the original sentences
 // requiring the most attention and jump to the check results sentence by sentence.
-export const CLAIM_TOP_STATUSES = ['failed', 'refuted', 'conflict', 'attention', 'verified', 'none'];
-const CLAIM_SEVERITY = { refuted: 0, conflict: 1, unknown: 2, incomplete: 3 };
+export const CLAIM_TOP_STATUSES = ['failed', 'refuted', 'conflict', 'attention', 'verified', 'record_based', 'none'];
+
+
+export function checkedSupportBasis(claim) {
+  if (!claim || !Array.isArray(claim.items)) return 'missing';
+  let hasCustomer = false;
+  let hasFounder = false;
+  let hasOther = false;
+  let validCount = 0;
+
+  for (const item of claim.items) {
+    if (!item || item.valid !== true || item.stance !== 'supports') continue;
+    const quote = item.quote;
+    const src = item.source;
+    if (typeof quote !== 'string' || quote.trim() === '') continue;
+    if (!src || typeof src.text !== 'string' || !src.text.includes(quote)) continue;
+
+    validCount++;
+    const kind = src.kind;
+    if (kind === 'customer') {
+      hasCustomer = true;
+    } else if (kind === 'founder') {
+      hasFounder = true;
+    } else {
+      hasOther = true;
+    }
+  }
+
+  if (validCount === 0) return 'missing';
+  if (hasCustomer) return 'customer';
+  if (hasFounder && !hasOther && !hasCustomer) return 'founder';
+  return 'workspace';
+}
 
 export function chatClaimSummary(claims = [], error = null) {
-  const list = (Array.isArray(claims) ? claims : [])
-    .filter(claim => claim && typeof claim === 'object' && typeof claim.status === 'string');
-  let status;
-  if (error) {
-    // When a check fails, there are no reliable itemized conclusions, so the top section only reports
-    // "Check failed" and no longer lists the original sentences (consistent with the backend failure
-    // branch only passing []).
-    status = 'failed';
-    return { status, total: list.length, flagged: [] };
+  claims = (Array.isArray(claims) ? claims : []).filter(claim => claim && typeof claim === 'object' && typeof claim.status === 'string');
+  if (error || claims.length === 0) {
+    return {
+      status: error ? 'failed' : 'none',
+      total: Array.isArray(claims) ? claims.length : 0,
+      recordBasedCount: 0,
+      founderOnlyCount: 0,
+      unconfirmedCount: 0,
+      missingBasisCount: 0,
+      flagged: []
+    };
   }
-  if (list.some(claim => claim.status === 'refuted')) status = 'refuted';
-  else if (list.some(claim => claim.status === 'conflict')) status = 'conflict';
-  else if (list.every(claim => claim.status === 'supported')) status = list.length ? 'verified' : 'none';
-  else status = 'attention';
-  const flagged = list
-    .filter(claim => claim.status !== 'supported')
-    .sort((a, b) => (CLAIM_SEVERITY[a.status] ?? 9) - (CLAIM_SEVERITY[b.status] ?? 9))
-    .map(claim => ({ id: claim.id, dimension: claim.dimension, text: claim.text, status: claim.status }));
-  return { status, total: list.length, flagged };
+
+  let total = claims.length;
+  let recordBasedCount = 0;
+  let founderOnlyCount = 0;
+  let unconfirmedCount = 0;
+  let missingBasisCount = 0;
+  let flagged = [];
+
+  let hasRefuted = false;
+  let hasConflict = false;
+  let hasAttention = false;
+  let hasIncomplete = false;
+  let hasUnknown = false;
+
+  for (const c of claims) {
+    const basis = checkedSupportBasis(c);
+    const origStatus = c.status || 'unknown';
+    let effectiveStatus = origStatus;
+    const isSupported = origStatus === 'supported';
+
+    if (isSupported) {
+      if (basis === 'missing') {
+        effectiveStatus = 'incomplete';
+        hasIncomplete = true;
+      }
+    } else {
+      if (origStatus === 'refuted') hasRefuted = true;
+      else if (origStatus === 'conflict') hasConflict = true;
+      else if (origStatus === 'attention') hasAttention = true;
+      else if (origStatus === 'unknown') hasUnknown = true;
+      else hasAttention = true;
+    }
+
+    if (isSupported && basis !== 'missing') {
+      if (basis === 'founder') founderOnlyCount++;
+      if (basis === 'workspace' || basis === 'founder') recordBasedCount++;
+      if (basis === 'workspace') unconfirmedCount++;
+    } else if (isSupported) {
+      missingBasisCount++;
+    }
+
+    const needsFlag = !isSupported || (isSupported && basis === 'missing');
+    if (needsFlag) {
+      flagged.push({
+        id: c.id,
+        dimension: c.dimension,
+        text: c.text,
+        status: effectiveStatus
+      });
+    }
+  }
+
+  const order = { refuted: 1, conflict: 2, unknown: 3, incomplete: 4, attention: 5 };
+  flagged.sort((a, b) => (order[a.status] || 99) - (order[b.status] || 99));
+
+  let status = 'verified';
+  const supportedClaims = claims.filter(c => {
+    const st = c.status;
+    return st === 'supported';
+  });
+
+  const allSupportedValid = supportedClaims.length > 0 && supportedClaims.every(c => checkedSupportBasis(c) !== 'missing');
+
+  if (error) {
+    status = 'failed';
+  } else if (hasRefuted) {
+    status = 'refuted';
+  } else if (hasConflict) {
+    status = 'conflict';
+  } else if (hasAttention || hasIncomplete || hasUnknown) {
+    status = 'attention';
+  } else if (allSupportedValid && supportedClaims.length === claims.length) {
+    const allCustomer = supportedClaims.every(c => checkedSupportBasis(c) === 'customer');
+    if (allCustomer) {
+      status = 'verified';
+    } else {
+      status = 'record_based';
+    }
+  } else if (recordBasedCount > 0 && allSupportedValid) {
+    status = 'record_based';
+  } else {
+    status = 'attention';
+  }
+
+  return {
+    status,
+    total,
+    recordBasedCount,
+    founderOnlyCount,
+    unconfirmedCount,
+    missingBasisCount,
+    flagged
+  };
 }
+
 
 // Initially cover only the four dimensions affecting decisions.
 export const CHAT_CLAIM_DIMENSIONS = ['客户意向', '签约', '报价', '交付'];

@@ -840,6 +840,16 @@ const english = {
 
   "引文过短，无法核实完整事实": "The quote is too short to verify the complete fact",
 
+  // Chat support provenance.
+  "已核查 {n} 条；其中 {k} 条仅有保存记录或自述支持，来源身份待核实；仅覆盖已抽取声明": "Checked {n} claims; {k} rely only on saved records or self-reports with unverified source identity. Coverage is limited to extracted claims.",
+  "其中 {k} 条仅有保存记录或自述支持，来源身份待核实": "{k} claims rely only on saved records or self-reports with unverified source identity.",
+  "支持引文来自标注为客户的来源": "Supporting quotes come from sources marked as customer records.",
+  "会话选项": "Conversation options",
+  "记录支持 · 来源身份待核实": "Record-based · source identity unverified",
+  "仅创始人自述支持": "Supported only by founder self-reports.",
+  "仅保存记录支持，来源身份待核实": "Supported only by saved records; source identity is unverified.",
+  "缺少有效支持引文": "No valid supporting quote.",
+
 };
 
 export function translate(language, phrase) {

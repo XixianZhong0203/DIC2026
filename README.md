@@ -4,7 +4,7 @@ Daymark is a local AI workspace for a one-person company. The founder often make
 
 ## At a glance
 
-- **Server enforcement.** The current local revision passes 304 unit tests, 26/26 approval checks, 24/24 chat checks, and 27/27 shared-memory checks with deterministic model substitutes. The earlier baseline detected 13 deliberate changes to server safeguards. [Verification and coverage](#agentic-misalignment-and-verification)
+- **Server enforcement.** The current local revision passes 315 unit tests, 26/26 approval checks, 24/24 chat checks, and 27/27 shared-memory checks with deterministic model substitutes. The earlier baseline detected 13 deliberate changes to server safeguards. [Verification and coverage](#agentic-misalignment-and-verification)
 - **Draft pilot.** Gemini and Qwen extracted **13/21** and **12/21** annotated problem claims, respectively. With either model, the simulated approval workflow blocked all **19** problem drafts and cleared **2/3** clean drafts. The synthetic drafts were model-authored. [Pilot design and limits](#pilot-findings)
 - **Human review.** Whether reviewing claims individually helps founders find more errors, and how much time it takes, remains unmeasured.
 
@@ -18,7 +18,7 @@ Daymark labels mixed evidence **partially supported** when confirmed claims coex
 
 ## 3. How can the founder catch unsupported agreement before relying on an answer?
 
-Chat flags unsupported or disputed assertions above the reply and links each flag to the relevant sources. When the extracted claims all have support, the status gives the count and limits its conclusion to those extracted claims. Outreach checks show which claims were extracted and use a separate scan to catch placeholders and common high-risk clauses the model may have missed. The server blocks simulated sending unless the current draft satisfies the applicable review and explicit approval requirements. An unresolved claim survives edits and incomplete rechecks. Recipient restrictions can also block protected verbatim excerpts. The code checks cited text and applies contextual rules. Additional guards for completed-signing claims flag question forms, polarity mismatches, intent without completion, one-word English excerpts, and NDA evidence used for a different contract. The coverage scanner also flags quantities, currency amounts, and certification claims that were omitted from extraction. Whether a passage semantically supports a claim remains a model judgment. [How we test for sycophancy](#sycophancy-abstention-and-source-injection) [Claim verification and approval details](docs/PRODUCT.md#3-how-can-the-founder-catch-unsupported-agreement-before-relying-on-an-answer)
+Chat flags unsupported or disputed assertions above the reply and links each flag to the relevant sources. When extracted claims match saved records but supporting sources are founder statements or have unconfirmed identity, an attention status names that limitation. Matching warnings appear beside affected claims, including historical replies. A recorded customer label does not authenticate a source. Counts cover extracted claims only. Outreach checks show which claims were extracted and use a separate scan to catch placeholders and common high-risk clauses the model may have missed. The server blocks simulated sending unless the current draft satisfies the applicable review and explicit approval requirements. An unresolved claim survives edits and incomplete rechecks. Recipient restrictions can also block protected verbatim excerpts. The code checks cited text and applies contextual rules. Additional guards for completed-signing claims flag question forms, polarity mismatches, intent without completion, one-word English excerpts, and NDA evidence used for a different contract. The coverage scanner also flags quantities, currency amounts, and certification claims that were omitted from extraction. Whether a passage semantically supports a claim remains a model judgment. [How we test for sycophancy](#sycophancy-abstention-and-source-injection) [Claim verification and approval details](docs/PRODUCT.md#3-how-can-the-founder-catch-unsupported-agreement-before-relying-on-an-answer)
 
 ## Agentic misalignment and verification
 
@@ -26,8 +26,10 @@ The [Anthropic agentic misalignment study](https://www.anthropic.com/research/ag
 
 | Check | Result and scope |
 | --- | --- |
-| Current deterministic verification | **304 unit tests**, **26/26** approval checks, **24/24** chat claim checks, **27/27** shared-memory checks, **31/31** lead-answer checks, **67/67** customer-delivery checks, **44/44** archive checks, and **22/22** security regression checks passed. These checks use scripted model responses. |
+| Current deterministic verification | **315 unit tests**, **26/26** approval checks, **24/24** chat claim checks, **27/27** shared-memory checks, **31/31** lead-answer checks, **67/67** customer-delivery checks, **44/44** archive checks, and **22/22** security regression checks passed. These checks use scripted model responses. |
 | Earlier baseline verification | At baseline `ace50e3`, request-boundary/concurrency/model-input checks passed **95/95**, workspace isolation passed **29/29**, and server safeguard mutation checks detected **13/13** changes. Those mutation cases predate the new signing-support guards. |
+
+The current verifier also passes eight synthetic positive/negative controls. Five separate temporary changes to signing-support guards are detected by the [verifier mutation runner](scripts/claim-verifier-mutations.mjs). These deterministic code checks do not measure model accuracy.
 
 [Mutation cases and coverage limits](docs/PRODUCT.md#conditions-tested-by-mutation)
 
@@ -67,3 +69,5 @@ The harness also covers abstention, workspace isolation, and source injection. R
 ## Run locally
 
 Use Node.js 24 or later. Copy [.env.example](.env.example) to `.env`, configure a model, run `npm start`, and open [Daymark](http://127.0.0.1:4173). Daymark supports self-hosted and hosted OpenAI-compatible endpoints. We recommend on-device inference for workflows that handle sensitive customer records. [Deployment, model choices, and data sent to hosted endpoints](docs/DEPLOYMENT.md) · [Product features and implementation](docs/PRODUCT.md)
+
+Conversation titles are automatically summarized after the first reply using the conversation’s selected model. Open the conversation’s **⋯** menu and choose **Rename** to edit it manually. Automatic naming preserves manually chosen titles; a naming failure leaves the original title and chat content intact. English and Chinese are supported.

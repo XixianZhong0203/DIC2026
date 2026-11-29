@@ -1,3 +1,4 @@
+import { conversationTitleMessages, parseConversationTitle } from './src/chat/conversation-title.mjs';
 import { parseClaimReport, verifyClaims } from './src/opportunity/claims.mjs';
 import { CHAT_CLAIM_DIMENSIONS, CHAT_CLAIMS_PROMPT_VERSION, chatClaimSources, chatClaimMessages, chatClaimSummary } from './src/chat/chat-claims.mjs';
 import { loadArchiveRow, archiveIntegrity } from './src/opportunity/archive.mjs';
@@ -78,7 +79,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS conversations (
 // Multi-model window: each session remembers its selected model and reasoning effort level (null = default
 // model / endpoint default effort level).
 const conversationColumns = new Set(db.prepare('PRAGMA table_info(conversations)').all().map(column => column.name));
-for (const [column, definition] of [['model', 'TEXT'], ['effort', 'TEXT']]) {
+for (const [column, definition] of [['model', 'TEXT'], ['effort', 'TEXT'], ['title_manual', 'INTEGER NOT NULL DEFAULT 0'], ['title_generated', 'INTEGER NOT NULL DEFAULT 0']]) {
   if (!conversationColumns.has(column)) db.exec(`ALTER TABLE conversations ADD COLUMN ${column} ${definition}`);
 }
 const messageColumns = new Set(db.prepare('PRAGMA table_info(messages)').all().map(column => column.name));
@@ -391,7 +392,7 @@ async function reply(question, language, temporary, conversationId, projectName,
   try {
     insert.run('user', question, null, conversation, sentAt);
     insert.run('assistant', review.answer, JSON.stringify(review), conversation, sentAt);
-    if (firstMessage) db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run(question.slice(0, 30), conversation);
+    if (firstMessage && !conv.title_manual) db.prepare('UPDATE conversations SET title = ? WHERE id = ? AND title_manual = 0 AND title_generated = 0').run(question.slice(0, 30), conversation);
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -714,7 +715,23 @@ const mutations = {
     const result = db.prepare('INSERT INTO conversations(title, project, created, model, effort) VALUES (?,?,?,?,?)')
       .run(typeof title === 'string' && title.trim() ? title.trim().slice(0, 60) : '新对话',
         typeof project === 'string' ? project.trim() : '', new Date().toISOString(), entry.id, initialEffort);
+    if (typeof title === 'string' && title.trim()) db.prepare('UPDATE conversations SET title_manual = 1 WHERE id = ?').run(Number(result.lastInsertRowid));
     return { ...state(), conversation: Number(result.lastInsertRowid) };
+  },
+  '/api/conversation-title': async ({ id, language, automatic = false }) => {
+    if (!Number.isSafeInteger(id)) fail(400, '请检查输入内容。');
+    const chat = db.prepare('SELECT * FROM conversations WHERE id = ?').get(id);
+    if (!chat) fail(404, '找不到这个对话。');
+    if (automatic && (chat.title_manual || chat.title_generated)) return;
+    const history = db.prepare('SELECT role, body FROM messages WHERE conversation_id = ? ORDER BY id LIMIT 6').all(id);
+    if (!history.length) return;
+    const { entry, effort } = conversationModel(chat, defaultEntry);
+    let title;
+    try { title = parseConversationTitle(await complete(conversationTitleMessages(history, language), null, entry, effort)); }
+    catch { return { ...state(), titleGenerationFailed: true }; }
+    // Never overwrite a rename or a newer generation that completed during the model request.
+    db.prepare('UPDATE conversations SET title = ?, title_generated = 1 WHERE id = ? AND title = ? AND title_manual = ? AND title_generated = ?')
+      .run(title, id, chat.title, chat.title_manual, chat.title_generated);
   },
   '/api/conversation-edit': ({ id, title, project }) => {
     if (!Number.isSafeInteger(id) || !db.prepare('SELECT id FROM conversations WHERE id = ?').get(id)) {
@@ -724,7 +741,7 @@ const mutations = {
     const args = [];
     if (title != null) {
       if (typeof title !== 'string' || !title.trim() || title.length > 60) fail(400, '请检查输入内容。');
-      sets.push('title = ?');
+      sets.push('title = ?', 'title_manual = 1');
       args.push(title.trim());
     }
     if (project != null) {
@@ -831,6 +848,7 @@ const assets = new Map([
   ['/i18n.js', ['i18n.js', 'text/javascript']],
   ['/opportunity-ui.js', ['opportunity-ui.js', 'text/javascript']],
   ['/decision-ui.js', ['decision-ui.js', 'text/javascript']],
+  ['/decision-copy.mjs', ['decision-copy.mjs', 'text/javascript']],
   ['/app.js', ['app.js', 'text/javascript']],
   ['/policy.mjs', ['../src/policy/policy.mjs', 'text/javascript']],
   // Chat assertion check (window 2/3): The top status determination of the answer uses the same

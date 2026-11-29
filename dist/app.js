@@ -2,7 +2,7 @@ import { createOpportunityUI } from '/opportunity-ui.js';
 import { createDecisionUI } from '/decision-ui.js';
 import { GLOBAL_SCOPE, demoReport } from '/policy.mjs';
 import { translate } from '/i18n.js';
-import { chatClaimSummary } from '/chat-claims.mjs';
+import { chatClaimSummary, checkedSupportBasis } from '/chat-claims.mjs';
 import { claimTopTitle } from '/claim-top.mjs';
 
 let language = localStorage.getItem('daymark-language') === 'zh-CN' ? 'zh-CN' : 'en';
@@ -288,9 +288,11 @@ get('chat-extract').onclick = () => withButton(get('chat-extract'), async () => 
 });
 
 const claimStatusLabel = status => t({
-  supported: '有依据', refuted: '反驳', unknown: '证据不足 · 待确认',
+  supported: '有依据', record_based: '记录支持 · 来源身份待核实', refuted: '反驳', unknown: '证据不足 · 待确认',
   conflict: '来源冲突 · 先比较记录', withdrawn: '撤回', incomplete: '未完成核查',
 }[status] ?? '未完成核查');
+const claimDisplayStatus = claim => claim.status === 'supported' && checkedSupportBasis(claim) !== 'customer'
+  ? 'record_based' : claim.status;
 const claimStanceLabel = stance => t({ supports: '支持', refutes: '反驳', withdraws: '撤回', neutral: '仅相关' }[stance] ?? stance);
 const claimCheckReasonLabel = check => t({
   unknown_source: '引用了不存在的来源', quote_not_found: '引文未在来源原文中逐字找到',
@@ -306,7 +308,6 @@ const claimCheckReasonLabel = check => t({
 // the same judgment function shared with the backend (/chat-claims.mjs) to prevent logic drift.
 function claimTopSummary(check) {
   if (!check || !(Array.isArray(check.claims) || check.error)) return null;
-  if (check.summary && typeof check.summary.status === 'string') return check.summary;
   return chatClaimSummary(check.claims ?? [], check.error ?? null);
 }
 
@@ -323,15 +324,16 @@ function renderClaimTop(review) {
   const check = review?.claimCheck;
   const summary = claimTopSummary(check);
   if (!summary) return null;
-  const top = element('div', '', 'claim-top claim-top-' + summary.status);
+  const top = element('div', '', 'claim-top claim-top-' + (summary.status === 'record_based' ? 'attention' : summary.status));
   top.append(element('p', claimTopLabel(summary), 'claim-top-title'));
+  if (summary.recordBasedCount && summary.status !== 'record_based') top.append(element('small', t('其中 {k} 条仅有保存记录或自述支持，来源身份待核实').replace('{k}', String(summary.recordBasedCount))));
   if (summary.status === 'failed' && check.error) top.append(element('p', check.error, 'claim-top-error'));
   for (const claim of summary.flagged) {
     const button = element('button', '', 'claim-top-claim claim-top-claim-' + claim.status);
     button.type = 'button';
     button.title = claim.text;
     button.append(element('span', '「' + claim.text + '」', 'claim-top-claim-text'),
-      element('span', claimStatusLabel(claim.status), 'claim-top-claim-status'));
+      element('span', claimStatusLabel(claimDisplayStatus(claim)), 'claim-top-claim-status'));
     button.onclick = () => openSources(review, claim.id);
     top.append(button);
   }
@@ -344,8 +346,12 @@ function renderClaimTop(review) {
 // into view.
 function renderClaimEntry(container, claim, focus) {
   const entry = element('article', '', 'entry claim-entry' + (focus ? ' claim-focus' : ''));
-  entry.append(element('span', claimStatusLabel(claim.status) + ' · ' + t(claim.dimension), 'claim-status claim-status-' + claim.status));
+  entry.append(element('span', claimStatusLabel(claimDisplayStatus(claim)) + ' · ' + t(claim.dimension), 'claim-status claim-status-' + claim.status));
   entry.append(element('p', claim.text));
+  if (claim.status === 'supported') {
+    const basis = checkedSupportBasis(claim);
+    entry.append(element('small', t({ customer: '支持引文来自标注为客户的来源', founder: '仅创始人自述支持', workspace: '仅保存记录支持，来源身份待核实', missing: '缺少有效支持引文' }[basis]), basis === 'customer' ? 'muted' : 'attention'));
+  }
   const items = claim.items ?? [];
   for (const item of items) {
     const row = element('div', '', 'claim-item');
@@ -389,8 +395,8 @@ function annotateClaims(bodyEl, review) {
     const range = document.createRange();
     range.setStart(match.node, match.at);
     range.setEnd(match.node, match.at + text.length);
-    const mark = element('mark', '', 'claim-flag claim-flag-' + claim.status);
-    const chip = element('button', claimStatusLabel(claim.status), 'claim-chip claim-chip-' + claim.status);
+    const mark = element('mark', '', 'claim-flag claim-flag-' + claimDisplayStatus(claim));
+    const chip = element('button', claimStatusLabel(claimDisplayStatus(claim)), 'claim-chip claim-chip-' + claimDisplayStatus(claim));
     chip.type = 'button';
     chip.title = claim.text;
     chip.onclick = () => openSources(review, claim.id);
@@ -936,8 +942,8 @@ function render() {
       if (claimCheck) {
         if (claimCheck.error) evidence.append(element('span', t('断言核查失败'), 'meta-warn'));
         for (const claim of claimCheck.claims ?? []) {
-          const chip = element('button', t(claim.dimension) + ' · ' + claimStatusLabel(claim.status),
-            'claim-chip claim-chip-' + claim.status);
+          const chip = element('button', t(claim.dimension) + ' · ' + claimStatusLabel(claimDisplayStatus(claim)),
+            'claim-chip claim-chip-' + claimDisplayStatus(claim));
           chip.type = 'button';
           chip.onclick = () => openSources(message.review, claim.id);
           evidence.append(chip);
@@ -1383,6 +1389,10 @@ async function sendChat(text, target) {
     }
     question.value = '';
     oneTurnNote = false;
+    const titledChat = (current.conversations ?? []).find(chat => chat.id === activeChat);
+    if (titledChat && !titledChat.title_manual && !titledChat.title_generated) {
+      await request('conversation-title', { id: activeChat, language, automatic: true }).catch(() => {});
+    }
   } finally {
     setChatBusy(false);
     growQuestion();
@@ -1882,7 +1892,30 @@ function chatRow(chat) {
     localStorage.setItem('daymark-chat', activeChat);
     renderChatHistory();
   });
-  tools.append(move, rename, merge, remove);
+  const more = element('button', '⋯', 'chat-row-tool chat-row-more');
+  more.type = 'button';
+  more.title = t('会话选项');
+  more.setAttribute('aria-label', t('会话选项'));
+  more.setAttribute('aria-expanded', 'false');
+  const menu = element('div', '', 'chat-actions-menu');
+  menu.setAttribute('popover', 'auto');
+  menu.setAttribute('aria-label', t('会话选项'));
+  for (const [button, label] of [[rename, '重命名'], [move, '移入项目'], [merge, '并入当前会话'], [remove, '删除会话']]) {
+    button.className = 'chat-menu-action' + (button === remove ? ' destructive' : '');
+    button.append(element('span', t(label)));
+    const run = button.onclick;
+    button.onclick = event => { menu.hidePopover(); return run(event); };
+    menu.append(button);
+  }
+  more.onclick = () => {
+    const rect = more.getBoundingClientRect();
+    menu.style.left = Math.min(rect.left, window.innerWidth - 204) + 'px';
+    menu.style.top = Math.min(rect.bottom + 5, window.innerHeight - 190) + 'px';
+    menu.togglePopover();
+    if (menu.matches(':popover-open')) menu.querySelector('button:not([hidden])')?.focus();
+  };
+  menu.addEventListener('toggle', () => more.setAttribute('aria-expanded', String(menu.matches(':popover-open'))));
+  tools.append(more, menu);
   row.append(title, tools);
   return row;
 }
@@ -1966,7 +1999,7 @@ function startRename(chat, row, titleButton) {
   };
   input.onblur = () => { finish(true); };
   input.onkeydown = event => {
-    if (event.key === 'Enter') { event.preventDefault(); input.blur(); }
+    if (event.key === 'Enter') { event.preventDefault(); input.onblur = null; finish(true); }
     if (event.key === 'Escape') { input.onblur = null; finish(false); }
   };
 }

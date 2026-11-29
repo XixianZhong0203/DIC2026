@@ -529,7 +529,7 @@ function taskRecheck({ option, tasks }) {
     }
   }
   options.push(rescheduleCalendarOption({ tasks, date, excludeId: target.id }));
-  return { stale: true, reason: problems.join('；'), options, current };
+  return { stale: true, reason: problems.join('；'), reasonParts: problems, options, current };
 }
 
 function memoryRecheck({ decision, option, memories }) {
@@ -591,7 +591,7 @@ function memoryRecheck({ decision, option, memories }) {
           effect: { kind: 'view', payload: { sources: true } },
         },
       ];
-  return { stale: true, reason: problems.join('；'), options, current };
+  return { stale: true, reason: problems.join('；'), reasonParts: problems, options, current };
 }
 
 // ---------------------------------------------------------------------------
