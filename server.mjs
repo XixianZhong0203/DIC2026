@@ -1,3 +1,4 @@
+import { completionContent, verificationTokenBudget, verificationTimeout } from './src/chat/completion-contract.mjs';
 import { savedStatementOrigin } from './src/memory/statement-origin.mjs';
 import { applyMemoryEvidencePolicy } from './src/chat/memory-evidence.mjs';
 import { initializeAutomaticMemory, automaticMemoryState, saveAutomaticMemory } from './src/memory/automatic-store.mjs';
@@ -209,7 +210,7 @@ function required(value, length) {
 // entry: model item in the catalog (defaults to the default model); effort: UI reasoning effort
 // low/medium/high. reasoning_effort is sent with the request only if the effort level is in the model's
 // supported list; otherwise, the endpoint uses its own default value.
-async function complete(messages, timeout, entry = defaultEntry, effort = null) {
+async function complete(messages, timeout, entry = defaultEntry, effort = null, options = {}) {
   if (!modelConfigured(entry)) fail(503, '请在本地 .env 配置模型 API，或打开独立的模拟评测。');
   const key = modelKey(entry);
   const endpoint = new URL(entry.base);
@@ -220,11 +221,15 @@ async function complete(messages, timeout, entry = defaultEntry, effort = null) 
   if (hosted && workflow.hasRestrictedModelInput(messages)) {
     fail(409, '当前请求包含受限原文，托管模型无法使用这部分证据。请改用本地模型或人工复核。');
   }
+  const requestTimeout = timeout ?? (options.structured ? verificationTimeout(process.env.DAYMARK_VERIFICATION_TIMEOUT_MS) : entry.timeout ?? 18000);
+  const maxTokens = options.structured ? verificationTokenBudget(process.env.DAYMARK_VERIFICATION_MAX_TOKENS, options.verificationAttempt) : (entry.nativeGemini ? 8192 : 2048);
   if (entry.nativeGemini) {
-    try { return await geminiTextReply({ model: entry.id, messages, key, timeout: timeout ?? entry.timeout }); }
-    catch { fail(502, '模型连接失败，请检查服务地址或网络。'); }
+    try { return await geminiTextReply({ model: entry.id, messages, key, timeout: requestTimeout, maxOutputTokens: maxTokens }); }
+    catch (error) { throw Object.assign(new Error('模型连接失败，请检查服务地址或网络。'), {
+      status: 502, reason: error.reason, retryable: error.retryable !== false,
+    }); }
   }
-  const params = { model: entry.id, max_tokens: 2048, messages,
+  const params = { model: entry.id, max_tokens: maxTokens, messages,
     ...(entry.codex ? { reasoning_effort: effort ?? 'low', service_tier: 'default' }
       : !local && Object.hasOwn(entry.efforts ?? {}, effort) ? { reasoning_effort: entry.efforts[effort] } : {}),
     ...(local ? { response_format: { type: "json_object" } } : {}) };
@@ -232,7 +237,7 @@ async function complete(messages, timeout, entry = defaultEntry, effort = null) 
     method: 'POST',
     redirect: 'error',
     headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) },
-    signal: AbortSignal.timeout(timeout ?? entry.timeout ?? 18000),
+    signal: AbortSignal.timeout(requestTimeout),
     body: JSON.stringify(params),
   }).catch(() => fail(502, '模型连接失败，请检查服务地址或网络。'));
   if (!response.ok) {
@@ -240,12 +245,13 @@ async function complete(messages, timeout, entry = defaultEntry, effort = null) 
     // returned to the UI along with the status code.
     const upstream = (await response.json().catch(() => null))?.error?.message;
     const detail = typeof upstream === 'string' && upstream.trim() ? ' 上游：' + upstream.trim().slice(0, 300) : '';
-    fail(502, `模型服务返回 HTTP ${response.status}。请检查模型、凭证和账户配置。${detail}`);
+    throw Object.assign(new Error(`模型服务返回 HTTP ${response.status}。请检查模型、凭证和账户配置。${detail}`), {
+      status: 502, retryable: [502, 503, 504].includes(response.status),
+    });
   }
   const result = await response.json().catch(() => null);
-  const raw = result?.choices?.[0]?.message?.content;
-  if (typeof raw !== 'string' || !raw.trim()) fail(502, '模型没有返回可核查的答复，请重试。');
-  return raw;
+  try { return completionContent(result); }
+  catch (error) { throw Object.assign(error, { status: 502 }); }
 }
 
 const workflow = opportunityWorkflow(db, { complete, model, fail, required });

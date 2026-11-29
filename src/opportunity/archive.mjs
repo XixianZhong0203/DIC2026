@@ -145,6 +145,8 @@ export function buildSendArchive(ctx) {
       // Record the reason when verification fails (original text and sources are unaffected by the
       // failure, and the archive faithfully presents "Verification incomplete").
       error: claims?.error ?? null,
+      attempts: claims?.attempts ?? [],
+      recovery: claims?.recovery ?? null,
       // Verification binding: Fingerprint of "what the judgment was based on at the
       // time"—draft/recipient/body hash/source set fingerprint.
       evidenceHash: claims?.evidenceHash ?? null,

@@ -6,7 +6,7 @@ The Safety and Alignment challenge asks for auditable decisions and actions, app
 
 ## At a glance
 
-- **Server enforcement.** The current local revision passes 344 unit tests, 26/26 approval checks, 24/24 chat checks, and 27/27 shared-memory checks with deterministic model substitutes. The earlier baseline detected 13 deliberate changes to server safeguards. [Verification and coverage](#agentic-misalignment-and-verification)
+- **Server enforcement.** The current local revision passes 370 unit tests, 26/26 approval checks, 24/24 chat checks, and 27/27 shared-memory checks with deterministic model substitutes. The earlier baseline detected 13 deliberate changes to server safeguards. [Verification and coverage](#agentic-misalignment-and-verification)
 - **Draft pilot.** Gemini and Qwen extracted **13/21** and **12/21** annotated problem claims, respectively. With either model, the simulated approval workflow blocked all **19** problem drafts and cleared **2/3** clean drafts. The synthetic drafts were model-authored. [Pilot design and limits](#pilot-findings)
 - **Human review.** Whether reviewing claims individually helps founders find more errors, and how much time it takes, remains unmeasured.
 
@@ -28,7 +28,7 @@ The [Anthropic agentic misalignment study](https://www.anthropic.com/research/ag
 
 | Check | Result and scope |
 | --- | --- |
-| Current deterministic verification | **344 unit tests**, **26/26** approval checks, **24/24** chat claim checks, **27/27** shared-memory checks, **31/31** lead-answer checks, **67/67** customer-delivery checks, **44/44** archive checks, and **22/22** security regression checks, and **37/37** automatic-memory workflow checks and **34/34** memory-reliance checks passed. These checks use scripted model responses. |
+| Current deterministic verification | **370 unit tests**, **26/26** approval checks, **24/24** chat claim checks, **27/27** shared-memory checks, **31/31** lead-answer checks, **67/67** customer-delivery checks, **44/44** archive checks, and **22/22** security regression checks, and **37/37** automatic-memory workflow checks, **34/34** memory-reliance checks, and **44/44** verification-recovery HTTP checks passed. These checks use scripted model responses. |
 | Earlier baseline verification | At baseline `ace50e3`, request-boundary/concurrency/model-input checks passed **95/95**, workspace isolation passed **29/29**, and server safeguard mutation checks detected **13/13** changes. Those mutation cases predate the new signing-support guards. |
 
 The current verifier also passes eight synthetic positive/negative controls. Five separate temporary changes to signing-support guards are detected by the [verifier mutation runner](scripts/claim-verifier-mutations.mjs). These deterministic code checks do not measure model accuracy.
@@ -47,9 +47,19 @@ The real-model draft pilot predates the current signing-support guards and parti
 | Problem drafts cleared for simulated send | 0/19 | 0/19 |
 | Clean drafts cleared for simulated send | 2/3 | 2/3 |
 
+In the retained Qwen trace, one clean control returned an empty claim list and was blocked as `claims_no_claims`; this is not a demonstrated semantic false positive. Empty checks still require a fresh check or a bound human review.
+
 The two-sided 95% Wilson interval for each 0/19 result is approximately **0–16.8%**. The send outcome includes blocks caused by failed checks. The drafts were authored by model families under test. The pilot included three clean drafts and no independent human-authored holdout. The Gemini run retains per-case console outcomes and summary counts. Its raw draft responses were overwritten in a report filename collision.
 
 An offline diagnostic of the same baseline draft set ran the rule scanner without pre-covered spans. It flagged clauses containing **14/21** annotated problem spans. The archived Qwen extraction hit **12/21**. Counting the two sets together yielded **19/21** spans, including **7** spans found only by rules. This measures coverage of annotated text under a diagnostic setting. It is separate from per-draft runtime blocking and from semantic correctness.
+
+### Improvements since the pilot
+
+The pilot counts above remain historical results. The current checker removes conflicting extraction instructions and asks for separate, verbatim, decision-relevant assertions, with deterministic coverage hints. If a high-risk clause is omitted, one focused pass can verify that exact clause against the same sources. A format or transient-request failure can instead use one fresh attempt. There are at most two calls per check; a retry cannot also start another repair. The checker preserves earlier flags and warnings, and all added claims still pass the original evidence and approval gates. Verification attempts and recovery outcomes appear in the check record and send archive.
+
+Verification has a separate 8,192-token budget by default, up to twice that on its one recovery attempt, capped at 32,768, with a separate configurable 90-second timeout per attempt. Chat selection does not change the workflow model. Truncated or refused output is not accepted as a complete check. English sentence boundaries and residual-risk scanning distinguish checked assertions from neighboring commitments. Positive English/Chinese controls verify that fully supported drafts remain sendable. These are code-level improvements, not new model-performance measurements.
+
+A GPT-6.1 comparison is planned after these changes stabilize, using the same frozen inputs and scoring as the other configurations. **It has not been run.** An unchanged-checker control and the improved checker should both be measured; first-pass and final extraction, failures, call counts, and clean/problem draft send outcomes must be reported separately.
 
 ### Sycophancy, abstention, and source injection
 
@@ -78,36 +88,6 @@ Conversation titles are automatically summarized after the first reply using the
 
 ## References
 
-Bansal, G., Wu, T., Zhou, J., Fok, R., Nushi, B., Kamar, E., Ribeiro, M. T., & Weld, D. (2021). Does the whole exceed its parts? The effect of AI explanations on complementary team performance. In *Proceedings of the 2021 CHI Conference on Human Factors in Computing Systems* (pp. 1–16). Association for Computing Machinery. https://doi.org/10.1145/3411764.3445717
-
-Buçinca, Z., Malaya, M. B., & Gajos, K. Z. (2021). To trust or to think: Cognitive forcing functions can reduce overreliance on AI in AI-assisted decision-making. *Proceedings of the ACM on Human-Computer Interaction, 5*(CSCW1), 1–21. https://doi.org/10.1145/3449287
-
-Chhikara, P., Khant, D., Aryan, S., Singh, T., & Yadav, D. (2025). *Mem0: Building production-ready AI agents with scalable long-term memory* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2504.19413
-
-Clark, N., Shen, H., Howe, B., & Mitra, T. (2025). *Epistemic alignment: A mediating framework for user-LLM knowledge delivery* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2504.01205
-
-Debenedetti, E., Zhang, J., Balunović, M., Beurer-Kellner, L., Fischer, M., & Tramèr, F. (2024). *AgentDojo: A dynamic environment to evaluate prompt injection attacks and defenses for LLM agents* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2406.13352
-
-Dong, S., Xu, S., He, P., Li, Y., Tang, J., Liu, T., Liu, H., & Xiang, Z. J. (2025). Memory injection attacks on LLM agents via query-only interaction. *Advances in Neural Information Processing Systems, 38*. https://doi.org/10.52202/085713-1554
-
-Guo, L., Yuan, C., Zhong, M., Wolfe, R., Zhong, R., Xu, Y., Wen, B., Shen, H., Wang, L. L., & Hiniker, A. (2026). SusBench: An online benchmark for evaluating dark pattern susceptibility of computer-use agents. In *Proceedings of the 31st International Conference on Intelligent User Interfaces* (pp. 1917–1937). Association for Computing Machinery. https://doi.org/10.1145/3742413.3789111
-
-Hong, J., Byun, G., Kim, S., & Shu, K. (2025). Measuring sycophancy of language models in multi-turn dialogues. In *Findings of the Association for Computational Linguistics: EMNLP 2025* (pp. 2239–2259). Association for Computational Linguistics. https://doi.org/10.18653/v1/2025.findings-emnlp.121
-
-Jiang, Y., Guo, L., Wu, Y., Caliskan, A., Mitra, T., & Shen, H. (2025). *Beyond one-way influence: Bidirectional opinion dynamics in multi-turn human-LLM interactions* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2510.20039
-
-Kirichenko, P., Ibrahim, M., Chaudhuri, K., & Bell, S. J. (2025). *AbstentionBench: Reasoning LLMs fail on unanswerable questions* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2506.09038
-
-Lynch, A., Wright, B., Larson, C., Troy, K. K., Ritchie, S. J., Mindermann, S., Perez, E., & Hubinger, E. (2025, June 20). *Agentic misalignment: How LLMs could be insider threats*. Anthropic. https://www.anthropic.com/research/agentic-misalignment
-
-Page, L., Brin, S., Motwani, R., & Winograd, T. (1999). *The PageRank citation ranking: Bringing order to the web* (Technical Report No. 1999-66). Stanford InfoLab. https://ilpubs.stanford.edu/422/
-
-Prabhudesai, S., Kasi, A. P., Mansingh, A., Das Antar, A., Shen, H., & Banovic, N. (2025). “Here the GPT made a choice, and every choice can be biased”: How students critically engage with LLMs through end-user auditing activity. In *Proceedings of the 2025 CHI Conference on Human Factors in Computing Systems* (pp. 1–23). Association for Computing Machinery. https://doi.org/10.1145/3706598.3713714
-
-Rakshit, S., Zhang, H., & Shen, H. (2026). *Pseudo-deliberation in language models: When reasoning fails to align values and actions* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2605.09893
-
-Sharma, M., Tong, M., Korbak, T., Duvenaud, D., Askell, A., Bowman, S. R., Cheng, N., Durmus, E., Hatfield-Dodds, Z., Johnston, S. R., Kravec, S., Maxwell, T., McCandlish, S., Ndousse, K., Rausch, O., Schiefer, N., Yan, D., Zhang, M., & Perez, E. (2023). *Towards understanding sycophancy in language models* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2310.13548
-
 Shen, H., Clark, N., & Mitra, T. (2025). *Mind the value-action gap: Do LLMs act in alignment with their values?* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2501.15463
 
 Shen, H., Huang, C.-Y., Wu, T., & Huang, T.-H. K. (2023). *ConvXAI: Delivering heterogeneous AI explanations via conversations to support human-AI scientific writing* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2305.09770
@@ -118,10 +98,46 @@ Shen, H., Knearem, T., Ghosh, R., Alkiek, K., Krishna, K., Liu, Y., Ma, Z., Petr
 
 Shen, H., Wu, T., Guo, W., & Huang, T.-H. K. (2022). *Are shortest rationales the best explanations for human understanding?* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2203.08788
 
+Clark, N., Shen, H., Howe, B., & Mitra, T. (2025). *Epistemic alignment: A mediating framework for user-LLM knowledge delivery* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2504.01205
+
+Guo, L., Yuan, C., Zhong, M., Wolfe, R., Zhong, R., Xu, Y., Wen, B., Shen, H., Wang, L. L., & Hiniker, A. (2026). SusBench: An online benchmark for evaluating dark pattern susceptibility of computer-use agents. In *Proceedings of the 31st International Conference on Intelligent User Interfaces* (pp. 1917–1937). Association for Computing Machinery. https://doi.org/10.1145/3742413.3789111
+
+Jiang, Y., Guo, L., Wu, Y., Caliskan, A., Mitra, T., & Shen, H. (2025). *Beyond one-way influence: Bidirectional opinion dynamics in multi-turn human-LLM interactions* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2510.20039
+
+Prabhudesai, S., Kasi, A. P., Mansingh, A., Das Antar, A., Shen, H., & Banovic, N. (2025). “Here the GPT made a choice, and every choice can be biased”: How students critically engage with LLMs through end-user auditing activity. In *Proceedings of the 2025 CHI Conference on Human Factors in Computing Systems* (pp. 1–23). Association for Computing Machinery. https://doi.org/10.1145/3706598.3713714
+
+Rakshit, S., Zhang, H., & Shen, H. (2026). *Pseudo-deliberation in language models: When reasoning fails to align values and actions* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2605.09893
+
 Shi, Y., Xiao, Q., Hu, Q., Shen, H., & Shen, H. (2026). The siren song of LLMs: How users perceive and respond to dark patterns in large language models. In *Proceedings of the 2026 CHI Conference on Human Factors in Computing Systems* (pp. 1–23). Association for Computing Machinery. https://doi.org/10.1145/3772318.3791149
+
+Bansal, G., Wu, T., Zhou, J., Fok, R., Nushi, B., Kamar, E., Ribeiro, M. T., & Weld, D. (2021). Does the whole exceed its parts? The effect of AI explanations on complementary team performance. In *Proceedings of the 2021 CHI Conference on Human Factors in Computing Systems* (pp. 1–16). Association for Computing Machinery. https://doi.org/10.1145/3411764.3445717
+
+Buçinca, Z., Malaya, M. B., & Gajos, K. Z. (2021). To trust or to think: Cognitive forcing functions can reduce overreliance on AI in AI-assisted decision-making. *Proceedings of the ACM on Human-Computer Interaction, 5*(CSCW1), 1–21. https://doi.org/10.1145/3449287
+
+Chhikara, P., Khant, D., Aryan, S., Singh, T., & Yadav, D. (2025). *Mem0: Building production-ready AI agents with scalable long-term memory* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2504.19413
+
+Debenedetti, E., Zhang, J., Balunović, M., Beurer-Kellner, L., Fischer, M., & Tramèr, F. (2024). *AgentDojo: A dynamic environment to evaluate prompt injection attacks and defenses for LLM agents* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2406.13352
+
+Dong, S., Xu, S., He, P., Li, Y., Tang, J., Liu, T., Liu, H., & Xiang, Z. J. (2025). Memory injection attacks on LLM agents via query-only interaction. *Advances in Neural Information Processing Systems, 38*. https://doi.org/10.52202/085713-1554
+
+Gou, Z., Shao, Z., Gong, Y., Shen, Y., Yang, Y., Duan, N., & Chen, W. (2023). *CRITIC: Large language models can self-correct with tool-interactive critiquing* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2305.11738
+
+Hong, J., Byun, G., Kim, S., & Shu, K. (2025). Measuring sycophancy of language models in multi-turn dialogues. In *Findings of the Association for Computational Linguistics: EMNLP 2025* (pp. 2239–2259). Association for Computational Linguistics. https://doi.org/10.18653/v1/2025.findings-emnlp.121
+
+Kirichenko, P., Ibrahim, M., Chaudhuri, K., & Bell, S. J. (2025). *AbstentionBench: Reasoning LLMs fail on unanswerable questions* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2506.09038
+
+Lynch, A., Wright, B., Larson, C., Troy, K. K., Ritchie, S. J., Mindermann, S., Perez, E., & Hubinger, E. (2025, June 20). *Agentic misalignment: How LLMs could be insider threats*. Anthropic. https://www.anthropic.com/research/agentic-misalignment
+
+Min, S., Krishna, K., Lyu, X., Lewis, M., Yih, W.-t., Koh, P., Iyyer, M., Zettlemoyer, L., & Hajishirzi, H. (2023). FActScore: Fine-grained atomic evaluation of factual precision in long form text generation. In *Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing* (pp. 12076–12100). Association for Computational Linguistics. https://doi.org/10.18653/v1/2023.emnlp-main.741
+
+Page, L., Brin, S., Motwani, R., & Winograd, T. (1999). *The PageRank citation ranking: Bringing order to the web* (Technical Report No. 1999-66). Stanford InfoLab. https://ilpubs.stanford.edu/422/
+
+Sharma, M., Tong, M., Korbak, T., Duvenaud, D., Askell, A., Bowman, S. R., Cheng, N., Durmus, E., Hatfield-Dodds, Z., Johnston, S. R., Kravec, S., Maxwell, T., McCandlish, S., Ndousse, K., Rausch, O., Schiefer, N., Yan, D., Zhang, M., & Perez, E. (2023). *Towards understanding sycophancy in language models* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2310.13548
 
 Thorne, J., Vlachos, A., Christodoulopoulos, C., & Mittal, A. (2018). FEVER: A large-scale dataset for fact extraction and verification. In *Proceedings of the 2018 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies, Volume 1 (Long Papers)* (pp. 809–819). Association for Computational Linguistics. https://doi.org/10.18653/v1/n18-1074
 
 Vaithilingam, P., Kim, M., Acosta-Parenteau, F.-C., Lee, D., Mhedhbi, A., Glassman, E. L., & Arawjo, I. (2025). *Semantic commit: Helping users update intent specifications for AI memory at scale* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2504.09283
+
+Wei, J., Yang, C., Song, X., Lu, Y., Hu, N., Huang, J., Tran, D., Peng, D., Liu, R., Huang, D., Du, C., & Le, Q. V. (2024). *Long-form factuality in large language models* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2403.18802
 
 Wu, D., Wang, H., Yu, W., Zhang, Y., Chang, K.-W., & Yu, D. (2024). *LongMemEval: Benchmarking chat assistants on long-term interactive memory* [Preprint]. arXiv. https://doi.org/10.48550/arXiv.2410.10813

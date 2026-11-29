@@ -187,11 +187,19 @@ export function coverageScan(body, claimTexts) {
   const text = typeof body === 'string' ? body : '';
   const claims = [...new Set((claimTexts ?? [])
     .map(value => String(value ?? '').trim())
-    .filter(value => value.length >= 2))];
-  const isCovered = clause => claims.some(claim => clause.includes(claim) || claim.includes(clause));
+    .filter(value => value.length >= 2 && !/^[\d\s.,%％$€£¥￥]+$/u.test(value)))];
+  const isCovered = clause => {
+    if (claims.some(claim => claim.includes(clause))) return true;
+    // Substring presence alone cannot cover a second assertion in the same clause.
+    const contained = claims.filter(claim => clause.includes(claim)).sort((a, b) => b.length - a.length);
+    if (!contained.length) return false;
+    let remaining = clause;
+    for (const claim of contained) remaining = remaining.split(claim).join(' ');
+    return riskCategories(remaining).length === 0;
+  };
   const placeholders = [...new Set([...text.matchAll(PLACEHOLDER)].map(match => match[0]))];
   const missed = [];
-  for (const sentence of text.split(/(?<=[。！？!?；;…\n])/)) {
+  for (const sentence of text.split(/(?<=[。！？!?；;…\n])|(?<=\.)(?=\s+[A-Z“"]|$)/)) {
     const parts = clauseParts(sentence).filter(part => part.length >= 2);
     // Clauses in the same sentence that have already entered verification: in multiple commitment
     // scenarios, uncovered clauses rely on it to locate "which segment did not enter verification".

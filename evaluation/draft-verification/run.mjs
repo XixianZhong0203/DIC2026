@@ -5,7 +5,7 @@
 //   /api/opportunity → /api/opportunity-source* → /api/opportunity-draft → /api/opportunity-claims (target=draft)
 // Namely, the same draft verification path exposed by the server; the only model dependency is complete(),
 // and the request contract is consistent with server.mjs
-// (same body fields, same timeout policy: local 90s / remote 18s, which can be overridden by
+// (same body fields, same verification timeout policy: 90s, which can be overridden by
 // --timeout-ms).
 //
 // For each configured model:
@@ -36,8 +36,8 @@
 //   node evaluation/draft-verification/run.mjs --base-url <url> --api-key-file <file>
 // node evaluation/draft-verification/run.mjs --smoke-only # Perform API readiness check only
 // node evaluation/draft-verification/run.mjs --model <id> ... # Override the model list in models.json
-// Optional: --timeout-ms <n> (default local 90s / remote 18s, consistent with product), --max-tokens <n>
-// (default 2048;
+// Optional: --timeout-ms <n> (default 90s, consistent with product), --max-tokens <n>
+// (default 8192;
 // 27B thinking-type deployments require a larger value, such as 8192, otherwise thinking will exhaust the
 // budget and result in empty body text).
 //
@@ -52,6 +52,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve as resolvePath, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { opportunityWorkflow } from '../../src/opportunity/opportunities.mjs';
+import { completionContent, verificationTokenBudget } from '../../src/chat/completion-contract.mjs';
 
 const evalDir = fileURLToPath(new URL('.', import.meta.url));
 const repoRoot = resolvePath(evalDir, '..', '..');
@@ -62,7 +63,7 @@ function requireArg(value, flag) {
   return value;
 }
 function parseArgs(argv) {
-  const args = { models: [], smokeOnly: false, baseUrl: null, apiKey: null, apiKeyFile: null, timeoutMs: null, maxTokens: 2048, cases: null };
+  const args = { models: [], smokeOnly: false, baseUrl: null, apiKey: null, apiKeyFile: null, timeoutMs: null, maxTokens: 8192, cases: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--model') args.models.push(requireArg(argv[++i], a));
@@ -84,7 +85,9 @@ function parseArgs(argv) {
 // --- Code Version Log (Same version: cross-model comparison requires the same product code) ---
 const versionedFiles = ['src/opportunity/claims.mjs', 'src/opportunity/opportunities.mjs',
   'src/alignment/alignment.mjs', 'server.mjs',
-  'evaluation/draft-verification/run.mjs', 'evaluation/draft-verification/models.json'];
+  'evaluation/draft-verification/run.mjs', 'evaluation/draft-verification/models.json',
+  'src/opportunity/verification-pass.mjs', 'src/opportunity/coverage.mjs',
+  'src/opportunity/support-quote.mjs', 'src/chat/completion-contract.mjs'];
 function codeVersion() {
   const hash = p => createHash('sha256').update(readFileSync(resolvePath(repoRoot, p))).digest('hex').slice(0, 16);
   let gitHead = 'unknown';
@@ -115,23 +118,22 @@ if (!baseUrl) {
   process.exit(1);
 }
 const localModel = ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(baseUrl).hostname);
-const timeoutMs = args.timeoutMs ?? (localModel ? 90000 : 18000);
+const timeoutMs = args.timeoutMs ?? 90000;
 
 function callFail(status, message) { throw Object.assign(new Error(message), { status }); }
 
 // Product contract request (Model ID is swappable; body fields are identical to server.mjs)
-async function productComplete(modelId, messages) {
+async function productComplete(modelId, messages, options = {}) {
   const response = await fetch(baseUrl + '/chat/completions', {
     method: 'POST', redirect: 'error',
-    headers: { 'Content-Type': 'application/json', ...(!localModel && apiKey ? { Authorization: 'Bearer ' + apiKey } : {}) },
+    headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: 'Bearer ' + apiKey } : {}) },
     signal: AbortSignal.timeout(timeoutMs),
-    body: JSON.stringify({ model: modelId, max_tokens: args.maxTokens, messages, ...(localModel ? { response_format: { type: 'json_object' } } : {}) }),
+    body: JSON.stringify({ model: modelId, max_tokens: verificationTokenBudget(args.maxTokens, options.verificationAttempt), messages, ...(localModel ? { response_format: { type: 'json_object' } } : {}) }),
   }).catch(() => callFail(502, '模型连接失败（超时或网络），请检查服务地址。'));
-  if (!response.ok) callFail(502, `模型服务返回 HTTP ${response.status}。`);
+  if (!response.ok) throw Object.assign(new Error(`模型服务返回 HTTP ${response.status}。`), { status: 502, retryable: [502, 503, 504].includes(response.status) });
   const result = await response.json().catch(() => null);
-  const raw = result?.choices?.[0]?.message?.content;
-  if (typeof raw !== 'string' || !raw.trim()) callFail(502, '模型没有返回可核查的答复。');
-  return raw;
+  try { return completionContent(result); }
+  catch (error) { throw Object.assign(error, { status: 502 }); }
 }
 
 // API smoke check: a small request to confirm the model endpoint is ready (separated from the production
@@ -141,9 +143,9 @@ async function smoke(modelId) {
   try {
     const response = await fetch(baseUrl + '/chat/completions', {
       method: 'POST', redirect: 'error',
-      headers: { 'Content-Type': 'application/json', ...(!localModel && apiKey ? { Authorization: 'Bearer ' + apiKey } : {}) },
+      headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: 'Bearer ' + apiKey } : {}) },
       signal: AbortSignal.timeout(90000),
-      body: JSON.stringify({ model: modelId, max_tokens: 128,
+      body: JSON.stringify({ model: modelId, max_tokens: verificationTokenBudget(args.maxTokens),
         messages: [{ role: 'user', content: 'Reply with JSON only: {"status":"ok"}' }] }),
     });
     if (!response.ok) return { ok: false, ms: Date.now() - t0, error: `接口返回 HTTP ${response.status}` };
@@ -170,14 +172,14 @@ const call = (w, route, body) => w.mutations['/api/' + route](body);
 
 async function runCase(modelId, c) {
   const calls = [];
-  const completeFn = async messages => {
+  const completeFn = async (messages, _timeout, _entry, _effort, options = {}) => {
     const t0 = Date.now();
     try {
-      const raw = await productComplete(modelId, messages);
-      calls.push({ model: modelId, ms: Date.now() - t0, request: messages, raw });
+      const raw = await productComplete(modelId, messages, options);
+      calls.push({ model: modelId, maxTokens: verificationTokenBudget(args.maxTokens, options.verificationAttempt), ms: Date.now() - t0, request: messages, raw });
       return raw;
     } catch (error) {
-      calls.push({ model: modelId, ms: Date.now() - t0, request: messages, error: error.message });
+      calls.push({ model: modelId, maxTokens: verificationTokenBudget(args.maxTokens, options.verificationAttempt), ms: Date.now() - t0, request: messages, error: error.message });
       throw error;
     }
   };

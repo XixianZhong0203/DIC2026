@@ -6,7 +6,7 @@ Use Node.js 24 or later. Copy [`.env.example`](../.env.example) to `.env`, confi
 
 ## Connect a model
 
-Set `OPENAI_BASE_URL` and `MODEL_ID` to connect your own OpenAI-compatible chat completion endpoint. Set `OPENAI_API_KEY` if the endpoint requires it. For example, an Ollama instance on this machine can use `http://127.0.0.1:11434/v1` and the ID of a model installed in Ollama. We recommend a model that runs on your machine for workflows involving sensitive customer records. The example environment currently selects the team’s Qwen configuration via a hosted LiteLLM endpoint.
+Set `OPENAI_BASE_URL` and `MODEL_ID` to connect your own OpenAI-compatible chat completion endpoint. Set `OPENAI_API_KEY` if the endpoint requires it. For example, an Ollama instance on this machine can use `http://127.0.0.1:11434/v1` and the ID of a model installed in Ollama. We recommend a model that runs on your machine for workflows involving sensitive customer records. The example environment points to a local compatible endpoint; replace the placeholder model ID with one installed on that endpoint.
 
 We chose Qwen 3.8 27B via LiteLLM, Gemini 3.5 Flash-Lite, GPT via a local bridge, and models offered by OpenCode for our own deployment based on cost, availability, and testing needs. Daymark also accepts other models through the compatible endpoint configuration above.
 
@@ -70,3 +70,10 @@ The playground displays vector dimensions, input character count, elapsed reques
 The thinking control is a stepped slider using only the current chat model's supported tiers. Models without configurable thinking omit this control. Gemma 4 31B (`gemma-4-31b-it`) joins Hydrogen and Flash-Lite in the Google chat group and uses Google's native text API. [Gemma API documentation](https://ai.google.dev/gemma/docs/core/gemma_on_gemini_api)
 
 The Google group in the same model chooser lists Gemini 3.8 Flash TTS, Gemini 3.5 Live Translate, and Gemini Embedding 2 alongside the Google chat models. Selecting a speech or embedding model opens its dedicated panel. TTS accepts text, a voice, and optional delivery instructions, then provides playback and WAV download. Live Translate accepts an uploaded recording up to 30 seconds in mono 16-bit PCM WAV at 16 kHz, streams it to the Live API, and returns translated playback, transcript, and WAV download. Browser microphone capture remains outside this file-upload interface. Audio files are explicitly sent by the user and are not inspected for semantic disclosure. The text-based tools apply protected-excerpt checks.
+
+
+## Verification response budget
+
+`DAYMARK_VERIFICATION_MAX_TOKENS` sets the base response budget for lead/draft claim checks (default 8192; allowed range 1024–32768). Their one bounded recovery attempt may use twice the base, capped at 32768. `DAYMARK_VERIFICATION_TIMEOUT_MS` sets a separate per-attempt timeout (default 90000; allowed range 1000–180000 milliseconds). Chat keeps its existing model-specific budget and conversation model. Budget is not a reasoning-level selection and does not switch providers. Native Gemini receives the corresponding `maxOutputTokens`. Authentication failures, quota errors, protected-data blocks and explicit refusals are not retried automatically. Requests that fail or remain malformed after recovery produce incomplete checks and cannot automatically approve sending.
+
+Later model comparisons must use the same code and case revisions, base budget, recovery policy, and requested reasoning settings, recording any endpoint-specific limitation. GPT-6.1 has not yet been run in this comparison.

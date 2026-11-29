@@ -616,3 +616,19 @@ test('the saved draft shows the restricted excerpt and hides approval for an una
   assert.match(fullText(card), /当前收件人无权收到草稿中的受限内容/);
   assert.equal(find([card], node => node.text === '批准已保存版本并模拟发送'), null);
 });
+
+test('bounded recovery is visible without treating an extracted span as established evidence', () => {
+  const { renderOne, fullText } = harness();
+  const card = renderOne(item({ draft_id: 'd1', recipient: 'client@example.test', body: 'We offer free support.',
+    claims: { target: 'draft', at: '2026-11-29T00:00:00Z', error: null,
+      attempts: [{ phase: 'initial', ok: true }, { phase: 'coverage_repair', ok: true }],
+      recovery: { kind: 'coverage', recovered: 1, remaining: 0 },
+      claims: [{ id: 'support', dimension: '对外承诺', text: 'We offer free support.', status: 'unknown',
+        items: [], missing: 'Customer confirmation is missing.', rewrite: 'Please confirm the support plan.', failedChecks: [] }],
+    },
+  }));
+  const text = fullText(card);
+  assert.match(text, /核查尝试次数 · 2/);
+  assert.match(text, /补充核查已提取 · 1 · 仍未覆盖 · 0/);
+  assert.ok(!text.includes('当前状态 · 待批准'));
+});

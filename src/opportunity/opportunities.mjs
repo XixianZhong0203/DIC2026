@@ -1,3 +1,4 @@
+import { runVerificationPass } from './verification-pass.mjs';
 import { MATCH_VERSION, matchClaimRewrite } from './claim-match.mjs';
 import { coverageScan } from './coverage.mjs';
 import { disclosureDecisions, containsRestrictedExcerpt } from './disclosure.mjs';
@@ -388,22 +389,52 @@ export function opportunityWorkflow(db, { complete, model, fail, required }) {
     };
     let claims;
     let warnings = [];
+    let attempts = [];
+    let recovery = null;
     let error = null;
+    const promptInput = {
+      mode: target,
+      request: target === 'analysis' ? (analysis?.request ?? null) : null,
+      assessment: target === 'analysis' ? {
+        status: analysis?.status ?? null, quote: analysis?.quote ?? '', reason: analysis?.reason ?? '',
+        unknown: analysis?.unknown ?? '', conflict: analysis?.conflict ?? '',
+      } : null,
+      draft: target === 'draft' ? { recipient: item.recipient ?? '', body: item.body ?? '' } : null,
+      dimensions, sources, language,
+    };
+    let requests = 0;
+    // Both attempts use the same source snapshot. Recovery never grants approval.
     try {
-      const raw = await complete(claimMessages({
-        mode: target,
-        request: target === 'analysis' ? (analysis?.request ?? null) : null,
-        assessment: target === 'analysis' ? {
-          status: analysis?.status ?? null, quote: analysis?.quote ?? '', reason: analysis?.reason ?? '',
-          unknown: analysis?.unknown ?? '', conflict: analysis?.conflict ?? '',
-        } : null,
-        draft: target === 'draft' ? { recipient: item.recipient ?? '', body: item.body ?? '' } : null,
-        dimensions, sources, language,
-      }));
-      const parsed = parseClaimReport(raw, { mode: target, expectIds: target === 'analysis' ? dimensions : null });
-      warnings = parsed.warnings;
-      claims = verifyClaims(parsed.claims, sources, { body: target === 'draft' ? item.body : null });
+      let repairClaims = [];
+      const pass = await runVerificationPass({
+        messages: claimMessages(promptInput), language,
+        complete: messages => complete(messages, null, undefined, null, {
+          structured: true, verificationAttempt: ++requests,
+        }),
+        parse: raw => parseClaimReport(raw, { mode: target,
+          expectIds: target === 'analysis' ? dimensions : null }),
+        findMissed: report => target === 'draft'
+          ? coverageScan(item.body ?? '', report.claims.map(claim => claim.text)).missed : [],
+        repairMessages: missed => {
+          repairClaims = missed.slice(0, 24).map((row, index) => ({
+            id: 'coverage-repair-' + index, dimension: 'coverage', text: row.text,
+          }));
+          return claimMessages({ ...promptInput, focusedClaims: repairClaims });
+        },
+        validateRepair: report => {
+          const expected = new Map(repairClaims.map(claim => [claim.id, claim.text]));
+          if (report.warnings.length || report.claims.length !== expected.size ||
+            report.claims.some(claim => expected.get(claim.id) !== claim.text)) {
+            throw { reason: 'field_conflict' };
+          }
+        },
+      });
+      attempts = pass.attempts;
+      recovery = pass.recovery;
+      warnings = pass.parsed.warnings;
+      claims = verifyClaims(pass.parsed.claims, sources, { body: target === 'draft' ? item.body : null });
     } catch (err) {
+      attempts = err.verificationAttempts ?? [];
       error = err.status ? err.message : (err.reason ?? 'unknown');
       claims = dimensions.map(dimension => ({
         id: dimension, dimension, text: '', rawStatus: null, items: [], missing: '', rewrite: '',
@@ -419,7 +450,7 @@ export function opportunityWorkflow(db, { complete, model, fail, required }) {
       ? draftChecks(item.body ?? '', claims.map(claim => claim.text))
       : null;
     const coverage = target === 'draft' ? coverageScan(item.body ?? '', claims.map(claim => claim.text)) : null;
-    const review = { ...binding, language: language === 'en' ? 'en' : 'zh-CN', coverage, model, effort: null, prompts: { claims: CLAIMS_PROMPT_VERSION, analysis: ANALYSIS_PROMPT_VERSION }, at: new Date().toISOString(), error, claims, warnings, draftChecks: draftChecksResult };
+    const review = { ...binding, language: language === 'en' ? 'en' : 'zh-CN', coverage, model, effort: null, prompts: { claims: CLAIMS_PROMPT_VERSION, analysis: ANALYSIS_PROMPT_VERSION }, at: new Date().toISOString(), error, claims, warnings, attempts, recovery, draftChecks: draftChecksResult };
     transaction(() => {
       const current = get(id);
       const currentSources = sourcesFor(id);

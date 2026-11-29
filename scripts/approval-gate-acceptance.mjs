@@ -101,7 +101,7 @@ export function makeQueues() {
     // reaching claims gate)
     assessQ: [assessSupported, assessUnknown, assessSupported, assessSupported, assessSupported, assessSupported, assessSupported, assessSupported, assessSupported],
     analysisQ: [analysisClaims, analysisClaims, analysisClaims, analysisClaims, analysisClaims, analysisClaims, analysisClaims, analysisClaims, analysisClaims],
-    draftQ: [draftSupported, draftSupported, draftSupported, draftUnknown, draftFounder, draftGarbage, draftEmpty, draftSupported, draftSpoof],
+    draftQ: [draftSupported, draftSupported, draftSupported, draftUnknown, draftFounder, draftGarbage, draftGarbage, draftEmpty, draftEmpty, draftSupported, draftSpoof],
     chatQ: [chatPlain],
   };
 }
@@ -132,7 +132,7 @@ export function startMockModel(port, queues, record) {
         return;
       }
       modelRequests.push(parsed);
-      const user = (parsed.messages ?? []).find(m => m.role === 'user')?.content ?? '';
+      const user = (parsed.messages ?? []).findLast(m => m.role === 'user')?.content ?? '';
       let userObj = null;
       try { userObj = JSON.parse(user); } catch {}
       const answer = (canned) => (typeof canned === 'function' ? canned(userObj ?? {}) : canned);
@@ -537,7 +537,7 @@ export async function runGateChecks({ port, record, quietTable = false, dbFile =
     const id = await createLead();
     await assess(id); // mock：supported
     const D1 = await saveDraft(id, BODY_DELIVERY);
-    await verifyDraftClaims(id, D1); // mock: returns invalid JSON -> check incomplete
+    await verifyDraftClaims(id, D1); // Both bounded attempts return invalid JSON; verification stays incomplete.
     let s = await state();
     assert.ok(findOpp(s, id).claims.error, '核查结果应记录 error');
     const r = await send(id, D1);
@@ -551,7 +551,7 @@ export async function runGateChecks({ port, record, quietTable = false, dbFile =
     const id = await createLead();
     await assess(id); // mock：supported
     const D1 = await saveDraft(id, BODY_DELIVERY);
-    await verifyDraftClaims(id, D1); // mock: empty declaration set -> verification scope is empty
+    await verifyDraftClaims(id, D1); // Initial and focused checks return no claims; verification scope stays empty.
     let s = await state();
     assert.equal(findOpp(s, id).claims.claims.length, 0);
     const r = await send(id, D1);

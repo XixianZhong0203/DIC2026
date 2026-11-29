@@ -878,6 +878,10 @@ const english = {
   "仅保存记录支持，来源身份待核实": "Supported only by saved records; source identity is unverified.",
   "缺少有效支持引文": "No valid supporting quote.",
 
+  '核查尝试次数': 'Verification attempts',
+  '补充核查已提取': 'Additional spans extracted for verification',
+  '仍未覆盖': 'Still outside the checked scope',
+
 };
 
 export function translate(language, phrase) {

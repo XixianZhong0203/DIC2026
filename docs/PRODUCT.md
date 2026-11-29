@@ -122,3 +122,18 @@ Implementation: [write policy](../src/memory/automatic-memory.mjs), [transaction
 [LongMemEval (ICLR 2025)](https://arxiv.org/abs/2410.10813) separates extraction, multi-session use, temporal reasoning, knowledge updates and abstention. Its indexing/retrieval/reading framing informs three separate safeguards here: deterministic capture of recognized clauses, source-origin preservation during copies/revisions, and check-time/historical evidence invalidation. Daymark has not run LongMemEval or inherited its reported performance. [Memory evidence policy](../src/chat/memory-evidence.mjs) · [Memory reliance acceptance](../scripts/memory-reliance-acceptance.mjs).
 
 Saved user statements and assistant replies retain their unverified origin through manual saving, revisions, and explicit imports. A copy cannot become independent corroboration of the statement it came from. Legacy chat-linked records are classified from the saved message role during migration.
+
+
+## Bounded verification recovery
+
+The draft checker uses atomic, verbatim assertions rather than treating a whole paragraph as one fact. Its initial prompt includes non-authoritative risk hints from the local scanner. One additional pass may check omitted high-risk spans; it must return the exact supplied IDs and text. The pass cannot overwrite an original claim, erase a warning, invent a source, approve an action, or reuse a past guarantee. Invalid recovery leaves the original omission visible and blocked. If the first request or parse fails instead, one regeneration can be attempted; these paths share a two-call total limit. Authentication, rate-limit, disclosure and model-refusal failures are not automatically retried. Truncated content is never accepted as a completed response.
+
+The check record and exported archive include the attempt phases and recovery outcome. “Recovered” counts spans brought into verification, not facts established as true. Normal English and Chinese controls exercise automatic sending only when the original gates pass. Empty extraction by itself remains blocked, including for a greeting-only draft; a bound human review remains available.
+
+| Research basis | Local adaptation | Boundary |
+| --- | --- | --- |
+| [FActScore](https://aclanthology.org/2023.emnlp-main.741/) | Extract and verify individual factual assertions; preserve their exact draft spans and source context. | No biography benchmark or published FActScore result is claimed. |
+| [SAFE](https://arxiv.org/abs/2403.18802) | Keep fact-level judgments separate from whole-answer status and evaluate useful supported output alongside error detection. | This implementation does not search the public web or reproduce SAFE. |
+| [CRITIC](https://arxiv.org/abs/2305.11738) | A deterministic coverage check supplies external feedback for one bounded correction. | Feedback repairs extraction/format only; it does not establish truth or grant authority. |
+
+Implementation: [bounded pass](../src/opportunity/verification-pass.mjs), [workflow controls](../src/opportunity/verification-recovery.test.mjs), [completion contract](../src/chat/completion-contract.mjs).

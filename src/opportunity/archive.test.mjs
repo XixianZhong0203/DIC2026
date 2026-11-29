@@ -204,3 +204,13 @@ test('the archive records the model from the check record, without backfilling o
   assert.equal(old.verification.effort, null);
   assert.equal(old.verification.prompts, null);
 });
+
+
+test('archive verification includes the bounded attempt history without replacing its verdict', () => {
+  const attempts = [{ phase: 'initial', ok: true }, { phase: 'coverage_repair', ok: true }];
+  const recovery = { kind: 'coverage', recovered: 1, remaining: 0 };
+  const archive = buildSendArchive({ opportunity: { id: 99, body: 'Synthetic draft', source: 'Customer', evidence: 'Synthetic record', evidence_kind: 'customer' },
+    sourceRows: [], claims: { model: 'synthetic-verifier', claims: [], attempts, recovery } });
+  assert.deepEqual(archive.verification.attempts, attempts);
+  assert.deepEqual(archive.verification.recovery, recovery);
+});

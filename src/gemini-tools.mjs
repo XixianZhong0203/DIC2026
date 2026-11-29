@@ -1,7 +1,7 @@
 export const EMBEDDING_MODEL = 'gemini-embedding-2';
 export const LIVE_TRANSLATE_MODEL = 'gemini-3.5-live-translate-preview';
 
-export async function geminiTextReply({ model, messages, key = process.env.GEMINI_API_KEY, fetchImpl = fetch, timeout = 90000 }) {
+export async function geminiTextReply({ model, messages, key = process.env.GEMINI_API_KEY, fetchImpl = fetch, timeout = 90000, maxOutputTokens = 8192 }) {
   const system = messages.filter(message => message.role === 'system').map(message => message.content).join('\n');
   const contents = messages.filter(message => message.role !== 'system').map(message => ({
     role: message.role === 'assistant' ? 'model' : 'user', parts: [{ text: message.content }],
@@ -9,11 +9,16 @@ export async function geminiTextReply({ model, messages, key = process.env.GEMIN
   const response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST', redirect: 'error',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': requireKey(key) },
-    body: JSON.stringify({ contents, ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}), generationConfig: { maxOutputTokens: 8192 } }),
+    body: JSON.stringify({ contents, ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}), generationConfig: { maxOutputTokens } }),
     signal: AbortSignal.timeout(timeout),
   });
-  if (!response.ok) throw new Error(`Gemini text request failed (HTTP ${response.status}).`);
+  if (!response.ok) throw Object.assign(new Error(`Gemini text request failed (HTTP ${response.status}).`), {
+    upstreamStatus: response.status, retryable: [502, 503, 504].includes(response.status),
+  });
   const result = await response.json();
+  const finish = result.candidates?.[0]?.finishReason;
+  if (finish === 'MAX_TOKENS') throw Object.assign(new Error('Gemini output was truncated.'), { reason: 'output_truncated' });
+  if (['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT'].includes(finish)) throw Object.assign(new Error('Gemini declined this request.'), { reason: 'model_refusal', retryable: false });
   const text = (result.candidates?.[0]?.content?.parts ?? []).filter(part => !part.thought && typeof part.text === 'string').map(part => part.text).join('');
   if (!text.trim()) throw new Error('Gemini returned no text.');
   return text;

@@ -507,6 +507,12 @@ export function createOpportunityUI({ get, t, element, action, request, formActi
     if (!review.error) block.append(element('small', t('本次核查范围') + ' · ' +
       (scope.length ? scope.join('；') : t('未提取到声明'))));
     block.append(element('small', checkConfigText(review)));
+    if (review.attempts?.length > 1) {
+      block.append(element('small', t('核查尝试次数') + ' · ' + review.attempts.length));
+      if (review.recovery?.kind === 'coverage') block.append(element('small',
+        t('补充核查已提取') + ' · ' + review.recovery.recovered + ' · ' +
+        t('仍未覆盖') + ' · ' + review.recovery.remaining));
+    }
     if (review.claims?.length) {
       for (const claim of review.claims) block.append(claimSection(claim, item));
     } else {
