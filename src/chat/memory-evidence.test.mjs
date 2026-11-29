@@ -15,7 +15,7 @@ test('saved user reports cannot independently verify a world claim, including st
   assert.equal(checked.claims[0].originalStatus, 'supported');
   assert.ok(checked.claims[0].independentEvidenceRequired);
   assert.match(checked.claims[0].missing, /Independent evidence/);
-  assert.match(checked.claims[0].rewrite, /Your saved note reports/);
+  assert.match(checked.claims[0].rewrite, /The saved statement reports/);
   assert.equal(chatClaimSummary(checked.claims).status, 'attention');
   assert.equal(JSON.stringify(original), before);
   const again = applyMemoryEvidencePolicy(checked, [record(1, { evidence_status: 'user_report' })]);
@@ -73,4 +73,12 @@ test('an omitted extraction cannot clear a high-risk assertion based on retrieve
     answer: 'The contract has been signed.', contextRecordIds: ['99'],
   });
   assert.equal(unrelated.claims.length, 0);
+});
+
+test('an AI reply saved to memory cannot confirm itself, including an imported or relabeled copy', () => {
+  const reports = [record(1, { evidence_status: 'assistant_report' }), record(2, { evidence_status: 'assistant_report' })];
+  const result = apply([claim(['1', '2'])], reports);
+  assert.equal(result.claims[0].status, 'unknown');
+  assert.ok(result.claims[0].independentEvidenceRequired);
+  assert.equal(chatClaimSummary(result.claims).status, 'attention');
 });

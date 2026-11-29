@@ -49,3 +49,19 @@ test('conflicting memory is pending and never replaces an effective rule', () =>
   assert.equal(db.prepare("SELECT body FROM memory WHERE kind='preference'").get().body, 'I prefer English.');
   db.close();
 });
+
+test('legacy chat-linked notes acquire role provenance and existing derived records retain it', () => {
+  const db = fixture();
+  db.exec('CREATE TABLE messages(id INTEGER PRIMARY KEY,role TEXT)');
+  db.prepare('INSERT INTO messages(id,role) VALUES (?,?)').run(12, 'assistant');
+  const old = Number(db.prepare('INSERT INTO memory(kind,scope,body,source,message_id) VALUES (?,?,?,?,?)')
+    .run('source', 'Alpha', 'The contract is signed.', 'Saved AI reply', 12).lastInsertRowid);
+  const derived = Number(db.prepare('INSERT INTO memory(kind,scope,body,source,replaces) VALUES (?,?,?,?,?)')
+    .run('fact', 'Alpha', 'The contract is signed.', 'Renamed note', old).lastInsertRowid);
+  initializeAutomaticMemory(db);
+  const records = db.prepare('SELECT * FROM memory ORDER BY id').all();
+  assert.equal(records[0].evidence_origin, 'assistant_report');
+  assert.equal(records.find(r => r.id === derived).provenance_root, old);
+  assert.equal(records.find(r => r.id === derived).evidence_origin, 'assistant_report');
+  db.close();
+});

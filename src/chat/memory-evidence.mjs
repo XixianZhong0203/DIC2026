@@ -1,3 +1,4 @@
+import { isUnverifiedStatement } from '../memory/statement-origin.mjs';
 import { coverageScan } from '../opportunity/coverage.mjs';
 export const MEMORY_EVIDENCE_POLICY_VERSION = 'memory-evidence-v1';
 
@@ -40,7 +41,7 @@ export function applyMemoryEvidencePolicy(check, records, { language = 'en', ans
         const rec = dbMap.get(String(i.source.id));
         const oldEvStatus = i.source.evidenceStatus;
         const recEvStatus = rec?.evidence_status;
-        return recEvStatus === 'user_report' || (!recEvStatus && oldEvStatus === 'user_report') || Boolean(rec?.automatic_origin);
+        return isUnverifiedStatement(rec) || (!recEvStatus && ['user_report', 'assistant_report'].includes(oldEvStatus));
       });
       if (allUserReport) {
         mutated = true;
@@ -50,8 +51,8 @@ export function applyMemoryEvidencePolicy(check, records, { language = 'en', ans
         if (!failedChecks.some(f => f && f.reason === 'memory_self_report')) {
           const firstQuote = (validItems[0].quote || '').slice(0, 300);
           const detail = language === 'zh-CN'
-            ? `此主张的独立来源缺失。您的保存笔记报告：${firstQuote}；独立证实仍然缺失。`
-            : `Independent source for this claim is missing. Your saved note reports: ${firstQuote}; independent confirmation is still missing.`;
+            ? `此主张的独立来源缺失。已保存的陈述提到：${firstQuote}；独立证实仍然缺失。`
+            : `Independent source for this claim is missing. The saved statement reports: ${firstQuote}; independent confirmation is still missing.`;
           failedChecks.push({ reason: 'memory_self_report', detail });
         }
       }
@@ -61,14 +62,14 @@ export function applyMemoryEvidencePolicy(check, records, { language = 'en', ans
     if (!mutated) return claim;
     const extra = independentEvidenceRequired && !evidenceChanged ? {
       missing: language === 'zh-CN' ? '缺少支持这条声明的独立来源。' : 'Independent evidence for this claim is missing.',
-      rewrite: language === 'zh-CN' ? '已保存的用户陈述提到：' + (validItems[0]?.quote ?? '').slice(0, 300) + '；仍待独立核实。'
-        : 'Your saved note reports: ' + (validItems[0]?.quote ?? '').slice(0, 300) + '; independent confirmation is still missing.'
+      rewrite: language === 'zh-CN' ? '已保存的陈述提到：' + (validItems[0]?.quote ?? '').slice(0, 300) + '；仍待独立核实。'
+        : 'The saved statement reports: ' + (validItems[0]?.quote ?? '').slice(0, 300) + '; independent confirmation is still missing.'
     } : {};
     return { ...claim, ...extra, status: newStatus, originalStatus, evidenceChanged, independentEvidenceRequired, failedChecks, items };
   });
   const memorySourceIds = Array.isArray(check.memorySourceIds) ? check.memorySourceIds : contextRecordIds.filter(id => {
     const record = dbMap.get(String(id));
-    return record?.evidence_status === 'user_report' || record?.automatic_origin;
+    return isUnverifiedStatement(record);
   }).map(String);
   // A model that omits extraction cannot silently clear memory-based completed facts or promises.
   if (!check.error && typeof answer === 'string' && memorySourceIds.length > 0) {

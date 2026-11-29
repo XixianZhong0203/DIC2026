@@ -57,7 +57,7 @@ export function recordProvenance(record) {
   return {
     id: record.id, kind: record.kind, scope, body: record.body, source: record.source,
     applies_to: effectiveAppliesTo(record),
-    ...(record.evidence_status === 'user_report' ? { evidence_status: 'user_report', automatic_origin: record.automatic_origin ?? record.provenance_root ?? record.id } : {}),
+    ...(['user_report', 'assistant_report'].includes(record.evidence_status) ? { evidence_status: record.evidence_status, provenance_root: record.provenance_root ?? record.automatic_origin ?? record.id, ...(record.automatic_origin != null ? { automatic_origin: record.automatic_origin } : {}) } : {}),
     ...(origin && origin !== scope ? { origin } : {}),
   };
 }

@@ -188,7 +188,7 @@ export function chatClaimSources(records) {
     id: String(record.id),
     name: record.source,
     kind: record.kind,
-    ...(record.evidence_status === 'user_report' ? { evidenceStatus: 'user_report', originRecord: record.automatic_origin ?? record.provenance_root ?? record.id } : {}),
+    ...(['user_report', 'assistant_report'].includes(record.evidence_status) ? { evidenceStatus: record.evidence_status, originRecord: record.automatic_origin ?? record.provenance_root ?? record.id } : {}),
     text: record.body,
   }));
 }

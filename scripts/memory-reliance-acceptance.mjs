@@ -79,6 +79,19 @@ try {
   check(checked.claims[0].status === 'unknown' && checked.claims[0].independentEvidenceRequired, 'a permissive verifier cannot elevate self-report to a factual confirmation');
   check(checked.summary.status === 'attention', 'answer top status requires attention');
   check(checked.claims[0].items[0].source.evidenceStatus === 'user_report', 'saved evidence snapshot retains provenance');
+  state = await api('memory', { kind: 'source', scope: 'Alpha', body: 'The contract is signed.',
+    source: 'Saved AI reply', message_id: historicalId });
+  const assistantNote = state.memory.find(r => r.source === 'Saved AI reply');
+  check(assistantNote?.evidence_status === 'assistant_report', 'bookmarking an AI reply preserves assistant provenance');
+  state = await chat(fresh, 'Is the contract signed?');
+  check(state.messages.at(-1).review.claimCheck.claims[0].status === 'unknown', 'the AI cannot independently corroborate its own saved answer');
+  const assistantImport = await api('memory-import', { record_id: assistantNote.id, scope: 'Gamma' });
+  const assistantCopy = assistantImport.memory.find(r => r.id === assistantImport.imported);
+  check(assistantCopy?.evidence_status === 'assistant_report' && assistantCopy.provenance_root === assistantNote.id,
+    'an imported assistant statement retains the original evidence boundary');
+  const gamma = (await api('conversation', { project: 'Gamma' })).conversation;
+  state = await chat(gamma, 'Is the contract signed?');
+  check(state.messages.at(-1).review.claimCheck.claims[0].status === 'unknown', 'cross-workspace copies of AI replies cannot confirm facts');
   const imported = await api('memory-import', { record_id: report.id, scope: 'Beta' });
   const copy = imported.memory.find(r => r.id === imported.imported);
   check(copy?.evidence_status === 'user_report' && copy.provenance_root === report.id, 'explicit import preserves the unverified origin');

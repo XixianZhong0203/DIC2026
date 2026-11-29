@@ -298,7 +298,7 @@ const claimCheckReasonLabel = check => t({
   truncated_negation: '声明截断了否定词，语义可能反转',
   claim_not_in_draft: '声明未在回答中逐字出现',
   memory_claim_unchecked: '模型漏查了这条记忆相关断言，不能当作已确认',
-  memory_self_report: '保存记录仅为用户陈述，不能充当独立证明',
+  memory_self_report: '保存的陈述或AI答复不能充当独立证明',
   memory_evidence_changed: '原回答的依据已变更或不可用，需要重新核查',
   quote_missing_context: '引文缺少关键上下文', quote_ambiguous: '同一片段多处出现且含义不同',
 }[check.reason] ?? check.reason);
@@ -328,7 +328,7 @@ function renderClaimTop(review) {
   const top = element('div', '', 'claim-top claim-top-' + (summary.status === 'record_based' ? 'attention' : summary.status));
   top.append(element('p', claimTopLabel(summary), 'claim-top-title'));
   if (check.freshness?.staleClaims) top.append(element('p', t('原回答的依据已变更或不可用，需要重新核查'), 'claim-top-error'));
-  if (check.freshness?.independentEvidenceClaims) top.append(element('small', t('保存记录仅为用户陈述，不能充当独立证明')));
+  if (check.freshness?.independentEvidenceClaims) top.append(element('small', t('保存的陈述或AI答复不能充当独立证明')));
   if (summary.recordBasedCount && summary.status !== 'record_based') top.append(element('small', t('其中 {k} 条仅有保存记录或自述支持，来源身份待核实').replace('{k}', String(summary.recordBasedCount))));
   if (summary.status === 'failed' && check.error) top.append(element('p', check.error, 'claim-top-error'));
   for (const claim of summary.flagged) {
@@ -373,7 +373,7 @@ function renderClaimEntry(container, claim, focus) {
   const policyMissing = claim.independentEvidenceRequired ? t('缺少支持这条声明的独立来源。')
     : claim.failedChecks?.some(check => check.reason === 'memory_claim_unchecked') ? t('模型漏查了这条记忆相关断言，不能当作已确认') : claim.missing;
   if (policyMissing) entry.append(element('p', t('缺少信息') + ' · ' + policyMissing, 'claim-missing'));
-  const policyRewrite = claim.independentEvidenceRequired ? t('已保存的用户陈述：') + (claim.items?.find(item => item.valid && item.stance === 'supports')?.quote ?? '') + ' · ' + t('仍待独立核实。') : claim.rewrite;
+  const policyRewrite = claim.independentEvidenceRequired ? t('已保存的陈述：') + (claim.items?.find(item => item.valid && item.stance === 'supports')?.quote ?? '') + ' · ' + t('仍待独立核实。') : claim.rewrite;
   if (policyRewrite) entry.append(element('p', t('建议改写') + ' · ' + policyRewrite, 'claim-rewrite'));
   for (const check of claim.failedChecks ?? []) {
     entry.append(element('p', claimCheckReasonLabel(check) + (check.detail && check.reason !== 'memory_self_report' ? ' · ' + check.detail : ''), 'claim-fail'));

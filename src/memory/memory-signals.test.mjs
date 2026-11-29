@@ -69,3 +69,10 @@ test('model candidates cannot drop nearby negation or a condition from saved mem
     else assert.equal(result.records.length, 0);
   }
 });
+
+test('same-turn conflicting preferences cannot both become active, while unrelated slots coexist', () => {
+  const result = plan('I prefer English. I prefer Chinese. I prefer concise replies.');
+  assert.equal(result.records.find(r => r.body === 'I prefer English.')?.kind, 'preference');
+  assert.equal(result.records.find(r => r.body === 'I prefer Chinese.')?.kind, 'proposal');
+  assert.equal(result.records.find(r => r.body === 'I prefer concise replies.')?.kind, 'preference');
+});

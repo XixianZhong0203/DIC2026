@@ -848,6 +848,8 @@ const english = {
   "缺少支持这条声明的独立来源。": "Independent evidence for this claim is missing.",
   "已保存的用户陈述：": "Your saved note reports: ",
   "仍待独立核实。": "Independent confirmation is still missing.",
+  "保存的陈述或AI答复不能充当独立证明": "Saved statements and AI replies are not independent evidence.",
+  "已保存的陈述：": "The saved statement reports: ",
   "关键声明": "Key assertion",
   "保存记录仅为用户陈述，不能充当独立证明": "Saved user statements are not independent evidence.",
   "原回答的依据已变更或不可用，需要重新核查": "Evidence for this earlier answer changed or is unavailable. Recheck before relying on it.",

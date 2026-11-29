@@ -1,3 +1,4 @@
+import { savedStatementOrigin } from './src/memory/statement-origin.mjs';
 import { applyMemoryEvidencePolicy } from './src/chat/memory-evidence.mjs';
 import { initializeAutomaticMemory, automaticMemoryState, saveAutomaticMemory } from './src/memory/automatic-store.mjs';
 import { conversationTitleMessages, parseConversationTitle } from './src/chat/conversation-title.mjs';
@@ -113,10 +114,10 @@ const events = () => db.prepare('SELECT * FROM events ORDER BY id DESC').all();
 const memories = () => db.prepare(`
   SELECT m.*, EXISTS(SELECT 1 FROM memory n WHERE n.replaces = m.id) AS superseded,
     (SELECT a.record_id FROM automatic_memories a WHERE a.record_id = COALESCE(m.provenance_root, m.id)) AS automatic_origin,
-    CASE WHEN m.provenance_root IN (SELECT record_id FROM automatic_memories)
+    COALESCE(m.evidence_origin, (SELECT origin.evidence_origin FROM memory origin WHERE origin.id = m.provenance_root), CASE WHEN m.provenance_root IN (SELECT record_id FROM automatic_memories)
       OR m.id IN (SELECT record_id FROM automatic_memories)
       OR m.source LIKE '%Automatically saved user statement%'
-      THEN 'user_report' ELSE NULL END AS evidence_status
+      THEN 'user_report' ELSE NULL END) AS evidence_status
   FROM memory m WHERE m.forgotten = 0 ORDER BY id DESC
 `).all();
 const messages = () => {
@@ -591,7 +592,10 @@ const mutations = {
     try {
       const result = db.prepare('INSERT INTO memory(kind,scope,body,source,replaces,message_id,applies_to,origin_scope) VALUES (?,?,?,?,?,?,?,?)')
         .run(kind, edit.scope, edit.body, origin, old?.id ?? null, messageId ?? null, appliesTo, originScope);
-      if (old?.provenance_root) db.prepare('UPDATE memory SET provenance_root = ? WHERE id = ?').run(old.provenance_root, Number(result.lastInsertRowid));
+      const messageRole = messageId == null ? null : db.prepare('SELECT role FROM messages WHERE id = ?').get(messageId)?.role;
+      const evidenceOrigin = savedStatementOrigin({ messageRole, parent: old });
+      if (evidenceOrigin) db.prepare('UPDATE memory SET provenance_root = ?, evidence_origin = ? WHERE id = ?')
+        .run(old?.provenance_root ?? Number(result.lastInsertRowid), evidenceOrigin, Number(result.lastInsertRowid));
       if (needsReview) db.prepare('INSERT INTO memory_decisions(record,detail,time) VALUES (?,?,?)')
         .run(result.lastInsertRowid, JSON.stringify({ action: old ? 'replace' : 'keep', replaced: old?.id ?? null,
           scope: edit.scope, candidates: candidates.map(record => record.id) }), new Date().toISOString());
@@ -623,7 +627,9 @@ const mutations = {
     if (existing) return { ...state(), imported: existing.id, already: true };
     const result = db.prepare('INSERT INTO memory(kind, scope, body, source, applies_to, origin_scope) VALUES (?,?,?,?,?,?)')
       .run(origin.kind, target, origin.body, provenance, effectiveAppliesTo(origin), origin.origin_scope || origin.scope);
-    if (origin.provenance_root) db.prepare('UPDATE memory SET provenance_root = ? WHERE id = ?').run(origin.provenance_root, Number(result.lastInsertRowid));
+    const evidenceOrigin = savedStatementOrigin({ parent: origin });
+    if (evidenceOrigin) db.prepare('UPDATE memory SET provenance_root = ?, evidence_origin = ? WHERE id = ?')
+      .run(origin.provenance_root ?? origin.id, evidenceOrigin, Number(result.lastInsertRowid));
     return { ...state(), imported: Number(result.lastInsertRowid), already: false };
   },
   // Decision card confirmation (/api/decision) is built by createDecisionRoute below: a selection is

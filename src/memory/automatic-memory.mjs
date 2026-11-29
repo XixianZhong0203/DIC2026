@@ -158,7 +158,7 @@ export function planAutomaticMemory({ question, candidates = [], existing = [], 
     }
 
     // Compare known preference dimensions; unknown or matching dimensions stay pending.
-    const hasConflictingExisting = existing.some(e => {
+    const hasConflictingExisting = [...existing, ...records].some(e => {
       if (e.superseded || e.forgotten) return false;
       if (activeScope !== '*' && e.scope && e.scope !== activeScope && e.scope !== '*') return false;
       if (!['preference', 'rule'].includes(e.kind) || normalize(e.body) === normBody) return false;
